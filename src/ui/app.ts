@@ -1,5 +1,5 @@
 import { AudioEngine, type Sfx } from '../core/audio';
-import { isPadScheme, keysOf, padIndex, SOLO_KEYS, type KeySet } from '../core/controls';
+import { controlsHelp, controlsHint, fitScheme, isPadScheme, keysOf, padIndex, SOLO_KEYS, type KeySet } from '../core/controls';
 import { menuKey, PadInput, type PadEvent, type PadLike, type PadState } from '../core/gamepad';
 import { Haptics, type RumblePad } from '../core/haptics';
 import { Input } from '../core/input';
@@ -187,6 +187,16 @@ export class App implements AppApi {
     this.show(null);
   }
 
+  controlsOfPlayers(): { name: string; color: string; rows: [string, string][] }[] {
+    const m = this.match;
+    if (!m) return [];
+    const solo = m.humans.length === 1;
+    return m.humans.map((id, i) => {
+      const t = m.tanks[id]!;
+      return { name: t.name, color: t.color, rows: controlsHelp(fitScheme(this.inputs[i]?.controls ?? 'keyboard', solo)) };
+    });
+  }
+
   aimModes(): AimMode[] {
     return (this.match?.humans ?? []).map((_, i) => this.inputs[i]?.aim ?? 'auto');
   }
@@ -346,7 +356,7 @@ export class App implements AppApi {
   }
 
   private startAttract(): void {
-    this.match = new Match({ seed: (Math.random() * 2 ** 31) >>> 0, arena: 'random', count: 6, players: [], difficulty: 1, lives: 1 });
+    this.match = new Match({ seed: (Math.random() * 2 ** 31) >>> 0, arena: 'random', count: 6, players: [], difficulty: 1, lives: 2 });
     this.view = new MatchView(this.match, this.audio);
     this.prepareView(this.view, false);
     this.attractT = 0;
@@ -434,7 +444,14 @@ export class App implements AppApi {
       const scheme = this.inputs[i]?.controls ?? 'wasd';
       const auto = (this.inputs[i]?.aim ?? 'auto') === 'auto';
       const keys: KeySet | null = solo ? SOLO_KEYS : keysOf(scheme);
-      const pad: PadState | null = solo ? this.pad.state : isPadScheme(scheme) ? (this.pad.states.get(padIndex(scheme)) ?? null) : null;
+      // Alone, a player has the whole keyboard and the mouse whatever they chose, and the pad they chose (or any, if it is not there).
+      const pad: PadState | null = solo
+        ? isPadScheme(scheme)
+          ? (this.pad.states.get(padIndex(scheme)) ?? this.pad.state)
+          : this.pad.state
+        : isPadScheme(scheme)
+          ? (this.pad.states.get(padIndex(scheme)) ?? null)
+          : null;
       const c = t.control;
       const k = this.input;
       const held = (codes: string[] | undefined) => !!codes && k.isDown(...codes);
@@ -500,7 +517,7 @@ export class App implements AppApi {
         cam.lock = a.target;
       }
       fed.looks.push(look);
-      fed.aims.push({ mouse: mouse ? { x: k.mouseX, y: k.mouseY } : null, touch: solo ? this.touch : null, auto });
+      fed.aims.push({ mouse: mouse ? { x: k.mouseX, y: k.mouseY } : null, touch: solo ? this.touch : null, auto, hint: this.touch.active ? undefined : controlsHint(fitScheme(scheme, solo)) });
     });
     return fed;
   }

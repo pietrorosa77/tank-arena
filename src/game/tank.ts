@@ -60,6 +60,8 @@ export class Tank {
   shield = 0;
   shieldT = 0;
   boostT = 0;
+  /** Seconds left of the reflector, which sends shots back. */
+  reflectT = 0;
   frozenT = 0;
   burnT = 0;
   burnBy = -1;
@@ -127,6 +129,7 @@ export class Tank {
     this.shield = SPAWN_SHIELD;
     this.shieldT = 3;
     this.boostT = 0;
+    this.reflectT = 0;
     this.frozenT = 0;
     this.burnT = 0;
     this.alive = true;
@@ -209,6 +212,7 @@ export class Tank {
       if (this.shieldT <= 0) this.shield = 0;
     }
     if (this.boostT > 0) this.boostT -= dt;
+    if (this.reflectT > 0) this.reflectT -= dt;
     if (this.frozenT > 0) this.frozenT -= dt;
   }
 }

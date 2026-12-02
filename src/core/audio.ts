@@ -25,7 +25,11 @@ export type Sfx =
   | 'select'
   | 'back'
   | 'win'
-  | 'lose';
+  | 'lose'
+  | 'zap'
+  | 'pop'
+  | 'cluck'
+  | 'bumper';
 
 /** The shortest gap between two plays of the same sound, so a minigun does not become a wall of noise. */
 const GAP: Partial<Record<Sfx, number>> = { minigun: 0.06, flamer: 0.12, hit: 0.05, bounce: 0.05, explosion: 0.05 };
@@ -170,6 +174,24 @@ export class AudioEngine {
         break;
       case 'back':
         this.arp([660, 440], 0.05, 'triangle', 0.18);
+        break;
+      case 'zap':
+        this.tone('sawtooth', 120, 60, 0.5, 0.35 * v);
+        this.hiss(0.5, 7000, 0.45 * v, 1500);
+        this.thump(70, 25, 0.5, 0.8 * v);
+        break;
+      case 'pop':
+        this.hiss(0.06, 4000, 0.6 * v);
+        this.tone('sine', 700, 1400, 0.08, 0.2 * v);
+        break;
+      case 'cluck':
+        this.tone('square', 900, 600, 0.06, 0.15 * v);
+        this.tone('square', 1100, 700, 0.08, 0.15 * v, 0.09);
+        this.hiss(0.2, 1500, 0.3 * v);
+        break;
+      case 'bumper':
+        this.tone('triangle', 520, 1040, 0.12, 0.3 * v);
+        this.tone('sine', 1560, 1560, 0.08, 0.12 * v, 0.03);
         break;
       case 'win':
         this.arp([523, 659, 784, 1046, 784, 1046, 1318], 0.13, 'square', 0.2);

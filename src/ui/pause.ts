@@ -35,6 +35,18 @@ export function pauseScreen(app: AppApi): Screen {
       button('SETTINGS', () => app.openSettings()),
       button('QUIT TO MENU', () => app.quitToMenu()),
     ),
+    h(
+      'div',
+      { class: 'pause-controls' },
+      ...app.controlsOfPlayers().map((p) =>
+        h(
+          'div',
+          { class: 'card' },
+          h('h2', { style: `color:${p.color}` }, `Controls: ${p.name}`),
+          h('table', { class: 'controls-help' }, ...p.rows.map(([what, keys]) => h('tr', null, h('td', null, what), h('td', null, h('kbd', null, keys))))),
+        ),
+      ),
+    ),
   );
   return { el, back: () => app.resume() };
 }

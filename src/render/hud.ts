@@ -29,6 +29,11 @@ export function drawPlayerHud(ctx: CanvasRenderingContext2D, view: MatchView, ca
     drawArrows(ctx, view, cam, w, h);
   }
   drawMessages(ctx, cam, w, ui, 8 + 74 * ui + 22 * ui);
+  if (me && aim.hint && m.time < CONTROLS_HINT_TIME) {
+    // Alone on a narrow screen the minimap sits in the bottom right corner: keep clear of it.
+    const room = views === 1 && w < 760 ? w - 2 * (clamp(w * 0.19, 80, 190) + 12) : w - 32;
+    drawHint(ctx, aim.hint, w, h, ui, clamp(CONTROLS_HINT_TIME - m.time, 0, 1), room);
+  }
 
   if (me && !me.alive && !me.out && !m.over) {
     banner(ctx, w, h, `Respawning in ${Math.ceil(me.respawnT)}…`, `${me.lives} ${me.lives === 1 ? 'life' : 'lives'} left`, ui);
@@ -87,6 +92,35 @@ export function drawSharedHud(ctx: CanvasRenderingContext2D, view: MatchView, W:
   }
 }
 
+/** For how long a battle starts with a reminder of each player's controls. */
+const CONTROLS_HINT_TIME = 10;
+
+/** Over the weapon bar: the player's controls, on as many lines as the view needs. */
+function drawHint(ctx: CanvasRenderingContext2D, text: string, w: number, h: number, ui: number, alpha: number, room: number): void {
+  ctx.globalAlpha = alpha;
+  const size = Math.max(10, 13 * ui);
+  ctx.font = `bold ${size}px ${FONT}`;
+  // Pack the parts ("DRIVE: …", "FIRE: …") into lines that fit.
+  const parts = text.split('   ·   ');
+  const lines: string[] = [];
+  for (const p of parts) {
+    const last = lines[lines.length - 1];
+    if (last !== undefined && ctx.measureText(`${last}   ·   ${p}`).width <= room) lines[lines.length - 1] = `${last}   ·   ${p}`;
+    else lines.push(p);
+  }
+  const lh = size + 4;
+  const bw = Math.min(w - 12, Math.max(...lines.map((l) => ctx.measureText(l).width)) + 24);
+  const bottom = h - 54 * ui - 52;
+  const top = bottom - lines.length * lh;
+  ctx.fillStyle = 'rgba(10,13,22,0.8)';
+  ctx.beginPath();
+  ctx.roundRect(w / 2 - bw / 2, top - 6, bw, lines.length * lh + 10, 8);
+  ctx.fill();
+  ctx.textAlign = 'center';
+  ctx.fillStyle = '#ffd23f';
+  lines.forEach((l, i) => ctx.fillText(l, w / 2, top + (i + 1) * lh - 4));
+  ctx.globalAlpha = 1;
+}
 function banner(ctx: CanvasRenderingContext2D, w: number, h: number, title: string, sub: string, ui: number): void {
   ctx.fillStyle = 'rgba(0,0,0,0.5)';
   ctx.fillRect(0, h / 2 - 50 * ui, w, 100 * ui);
@@ -149,6 +183,7 @@ function drawPlayerPanel(ctx: CanvasRenderingContext2D, t: Tank, x: number, y: n
   if (t.carrying >= 0) status.push(['FLAG', '#ffd23f']);
   if (t.shieldT > 0) status.push([`SHIELD ${Math.ceil(t.shieldT)}`, '#37d4ff']);
   if (t.boostT > 0) status.push([`TURBO ${Math.ceil(t.boostT)}`, '#ff7a1a']);
+  if (t.reflectT > 0) status.push([`REFLECT ${Math.ceil(t.reflectT)}`, '#e0a8ff']);
   if (t.frozenT > 0) status.push(['FROZEN', '#a8e8ff']);
   if (t.burnT > 0) status.push(['BURNING', '#ff5a1f']);
   if (t.onMud && t.model.id !== 'phantom') status.push(['MUD', '#b38d4b']);
@@ -248,6 +283,26 @@ function drawRoster(ctx: CanvasRenderingContext2D, view: MatchView, right: numbe
         ctx.fillText(`×${t.lives}`, x + (barX + 56) * ui, ry + 15 * ui);
       }
     }
+    // Fence (a bolt) and shield (a dome): bright when up.
+    const d = m.defences[t.id];
+    if (d && !t.out) {
+      const bx = x + rw - 46 * ui;
+      ctx.fillStyle = d.fenceUp ? '#ffd23f' : 'rgba(255,255,255,0.2)';
+      ctx.beginPath();
+      ctx.moveTo(bx + 4 * ui, ry + 4 * ui);
+      ctx.lineTo(bx, ry + 11 * ui);
+      ctx.lineTo(bx + 3 * ui, ry + 11 * ui);
+      ctx.lineTo(bx + 1 * ui, ry + 18 * ui);
+      ctx.lineTo(bx + 7 * ui, ry + 9 * ui);
+      ctx.lineTo(bx + 4 * ui, ry + 9 * ui);
+      ctx.closePath();
+      ctx.fill();
+      ctx.strokeStyle = m.shieldUp(t.id) ? '#6fe6ff' : 'rgba(255,255,255,0.2)';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.arc(bx + 16 * ui, ry + 15 * ui, 6 * ui, Math.PI, 0);
+      ctx.stroke();
+    }
     // Flag status.
     const f = m.flags[t.id]!;
     const fx = x + rw - 22 * ui;
@@ -291,6 +346,39 @@ function drawMinimap(ctx: CanvasRenderingContext2D, view: MatchView, x: number, 
   ctx.strokeRect(x, y, mw, mh);
   const sx = mw / a.w;
   const sy = mh / a.h;
+  // Fences, generators, balloons, chickens and bumpers.
+  for (const d of m.defences) {
+    if (m.tanks[d.team]!.out) continue;
+    const color = m.tanks[d.team]!.color;
+    ctx.strokeStyle = d.fenceUp ? rgba(color, 0.9) : 'rgba(255,255,255,0.25)';
+    ctx.lineWidth = d.fenceUp ? 1.5 : 1;
+    ctx.beginPath();
+    ctx.ellipse(x + d.base.x * sx, y + d.base.y * sy, d.ringR * sx, d.ringR * sy, 0, 0, Math.PI * 2);
+    ctx.stroke();
+    for (const g of d.gens) {
+      if (!g.alive) continue;
+      ctx.fillStyle = '#6fe6ff';
+      ctx.fillRect(x + g.x * sx - 1.5, y + g.y * sy - 1.5, 3, 3);
+    }
+    if (!d.fenceUp) continue;
+    for (const b of d.balloons) {
+      if (!b.alive) continue;
+      ctx.fillStyle = color;
+      ctx.beginPath();
+      ctx.arc(x + b.x * sx, y + b.y * sy, 2.5, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    if (d.task === 'chicken' && d.chicken?.alive) {
+      ctx.fillStyle = '#fff';
+      ctx.strokeStyle = color;
+      ctx.beginPath();
+      ctx.arc(x + d.chicken.x * sx, y + d.chicken.y * sy, 2.5, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+    }
+  }
+  ctx.fillStyle = 'rgba(160,220,255,0.6)';
+  for (const b of m.bumpers) ctx.fillRect(x + b.x * sx - 1, y + b.y * sy - 1, 2, 2);
   for (const p of m.pickups) {
     ctx.fillStyle = '#ffd23f';
     ctx.fillRect(x + p.x * sx - 1.5, y + p.y * sy - 1.5, 3, 3);

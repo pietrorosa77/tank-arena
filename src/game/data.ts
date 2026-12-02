@@ -90,7 +90,7 @@ export const TEAM_NAMES = ['Blue', 'Red', 'Green', 'Yellow', 'Purple', 'Orange',
 
 export const AI_NAMES = ['Krupp', 'Sherman', 'Patton', 'Rommel', 'Tiger', 'Abrams', 'Grizzly', 'Panther', 'Leclerc', 'Ironside', 'Havoc', 'Brick', 'Tusk', 'Crusher'];
 
-export type PickupKind = 'weapon' | 'repair' | 'shield' | 'boost' | 'ammo';
+export type PickupKind = 'weapon' | 'repair' | 'shield' | 'boost' | 'ammo' | 'reflector';
 
 export const PICKUP_INFO: Record<PickupKind, { name: string; color: string; desc: string }> = {
   weapon: { name: 'Weapon crate', color: '#ffd23f', desc: 'A weapon with ammunition (or more ammunition for it).' },
@@ -98,6 +98,7 @@ export const PICKUP_INFO: Record<PickupKind, { name: string; color: string; desc
   shield: { name: 'Shield', color: '#37d4ff', desc: 'Absorbs 80 damage for 10 seconds.' },
   boost: { name: 'Turbo', color: '#ff7a1a', desc: 'Faster hull and turret for 7 seconds.' },
   ammo: { name: 'Ammo box', color: '#d0d6e8', desc: 'Refills half of every weapon you carry.' },
+  reflector: { name: 'Reflector', color: '#e0a8ff', desc: 'For 8 seconds every shot that hits you flies back at whoever fired it.' },
 };
 
 export type ThemeId = 'desert' | 'snow' | 'jungle' | 'city' | 'lava' | 'moon';

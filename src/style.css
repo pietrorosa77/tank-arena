@@ -456,6 +456,38 @@ kbd {
   margin-top: 10px;
 }
 
+.controls-help {
+  margin: 0 8px 6px;
+  width: calc(100% - 16px);
+  font-size: 12px;
+}
+
+.controls-help td {
+  padding: 2px 6px;
+}
+
+.controls-help td:first-child {
+  color: var(--dim);
+  width: 70px;
+}
+
+.controls-help kbd {
+  white-space: normal;
+}
+
+.pause-controls {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 10px;
+  max-width: 900px;
+}
+
+.pause-controls .card {
+  min-width: 260px;
+  padding: 8px 10px;
+}
+
 /* A phone held sideways: everything tighter. */
 @media (max-height: 520px) {
   .screen {

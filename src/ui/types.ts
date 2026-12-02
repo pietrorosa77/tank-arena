@@ -31,6 +31,8 @@ export interface AppApi {
   closeOverlay(): void;
   /** Starts a battle; `inputs` says what each player drives with and how they aim (the last ones used when not given). */
   startMatch(setup: MatchSetup, inputs?: PlayerInput[]): void;
+  /** What each player of the battle drives with, as rows of (action, keys or buttons). */
+  controlsOfPlayers(): { name: string; color: string; rows: [string, string][] }[];
   /** How each player of the battle aims, in player order. */
   aimModes(): AimMode[];
   /** Switches how a player of the battle aims (and remembers it for the next setup). */

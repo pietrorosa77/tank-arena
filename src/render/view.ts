@@ -11,6 +11,7 @@ import { Effects } from './effects';
 import { drawPlayerHud, drawSharedHud } from './hud';
 import { splitLayout, viewScale, type Rect } from './layout';
 import { NightLayer } from './night';
+import { drawDefenceLabels, drawDefencesAir, drawDefencesGround } from './defenceArt';
 import { drawFlag, drawTank } from './tankArt';
 
 export interface Message {
@@ -26,6 +27,8 @@ export interface AimInfo {
   touch: TouchControls | null;
   /** Whether the player's turret aims by itself (shown on their panel). */
   auto?: boolean;
+  /** A reminder of the player's controls, shown at the start of a battle. */
+  hint?: string;
 }
 
 type WorldRect = { x0: number; y0: number; x1: number; y1: number };
@@ -247,6 +250,34 @@ export class MatchView {
         this.impact(e.tank, 12);
         break;
       }
+      case 'zap': {
+        const d = m.defences[e.team];
+        const from = e.kind === 'fence' && d ? { x: d.base.x + ((e.x - d.base.x) / Math.max(1, Math.hypot(e.x - d.base.x, e.y - d.base.y))) * d.ringR, y: d.base.y + ((e.y - d.base.y) / Math.max(1, Math.hypot(e.x - d.base.x, e.y - d.base.y))) * d.ringR } : m.flags[e.team]!;
+        this.fx.beam('tesla', [{ x: from.x, y: from.y }, { x: e.x, y: e.y }]);
+        this.sound('zap', e.x, e.y);
+        break;
+      }
+      case 'pop':
+        this.fx.sparks(e.x, e.y, m.tanks[e.team]!.color, 14, 220);
+        this.fx.debris(e.x, e.y, m.tanks[e.team]!.color, 6);
+        this.sound('pop', e.x, e.y);
+        break;
+      case 'chicken':
+        this.fx.debris(e.x, e.y, '#ffffff', 18);
+        this.fx.debris(e.x, e.y, '#ffcc33', 4);
+        this.sound('cluck', e.x, e.y);
+        break;
+      case 'bumper':
+        this.fx.sparks(e.x, e.y, '#9fe8ff', 8, 220);
+        this.sound('bumper', e.x, e.y);
+        break;
+      case 'reflect':
+        this.fx.sparks(e.x, e.y, '#e0a8ff', 10, 240);
+        this.sound('ricochet', e.x, e.y);
+        break;
+      case 'fence':
+        if (humans.length) this.audio?.play(e.up ? 'back' : 'select');
+        break;
       case 'flag':
         if (e.action === 'stolen' && humans.includes(e.tank)) this.audio?.play('flagStolen');
         else if (e.action === 'stolen' && humans.includes(e.team)) this.audio?.play('flagLost');
@@ -286,6 +317,35 @@ export class MatchView {
         else c.say(`${t.name} is out (${e.reason === 'flag' ? 'lost the flag' : 'destroyed'})`, t.color);
         break;
       }
+      case 'fence': {
+        const owner = m.tanks[e.team]!;
+        if (e.up) c.say(e.team === me ? 'Your electric fence is back up' : `${owner.name}'s fence is back up: new task`, e.team === me ? '#5dff9a' : '#c8cede');
+        else c.say(e.team === me ? 'Your electric fence is DOWN!' : `${owner.name}'s fence is down for 45 s`, e.team === me ? '#ff6b6b' : owner.color);
+        break;
+      }
+      case 'shield': {
+        const owner = m.tanks[e.team]!;
+        if (e.up) c.say(e.team === me ? 'Your flag shield is back up' : `${owner.name}'s flag shield is back up`, e.team === me ? '#5dff9a' : '#c8cede');
+        else c.say(e.team === me ? 'Your flag shield is DOWN!' : `${owner.name}'s flag shield is down`, e.team === me ? '#ff6b6b' : owner.color);
+        break;
+      }
+      case 'zap': {
+        const owner = m.tanks[e.team]!;
+        const what = e.kind === 'fence' ? 'electric fence' : 'flag shield';
+        if (e.tank === me) c.say(`Zapped by ${e.team === me ? 'your own' : `${owner.name}'s`} ${what}!`, '#ff6b6b');
+        else if (e.team === me) c.say(`${m.tanks[e.tank]!.name} fried on your ${what}`, '#5dff9a');
+        break;
+      }
+      case 'pop':
+        if (e.by === me) c.say(e.left ? `Balloon popped: ${e.left} left` : `All balloons popped!`, m.tanks[e.team]!.color);
+        break;
+      case 'chicken':
+        if (e.by === me) c.say(`You ran over ${m.tanks[e.team]!.name}'s chicken!`, '#ffd23f');
+        break;
+      case 'generator':
+        if (e.by === me) c.say(e.left ? `Generator destroyed: ${e.left} left` : 'Both generators down!', '#6fe6ff');
+        else if (e.team === me) c.say(`Your shield generator was destroyed`, '#ff6b6b');
+        break;
       case 'flag': {
         const owner = m.tanks[e.team]!;
         const who = this.name(e.tank, me);
@@ -378,6 +438,7 @@ export class MatchView {
 
     this.drawLiquidShimmer(ctx, v);
     this.drawBases(ctx);
+    drawDefencesGround(ctx, m, v, this.time);
     this.drawMines(ctx, cam.player);
     for (const p of m.pickups) if (inView(p, v)) this.drawPickup(ctx, p);
     this.fx.drawUnder(ctx);
@@ -392,6 +453,21 @@ export class MatchView {
         ctx.arc(t.x, t.y, t.radius + 10, 0, Math.PI * 2);
         ctx.fill();
         ctx.stroke();
+      }
+      if (t.reflectT > 0) {
+        // The reflector: a spinning ring of mirrors.
+        ctx.save();
+        ctx.translate(t.x, t.y);
+        ctx.rotate(this.time * 3);
+        ctx.strokeStyle = `rgba(224,168,255,${0.55 + 0.3 * Math.sin(this.time * 10)})`;
+        ctx.lineWidth = 3;
+        for (let k = 0; k < 6; k++) {
+          ctx.rotate(Math.PI / 3);
+          ctx.beginPath();
+          ctx.arc(0, 0, t.radius + 12, -0.35, 0.35);
+          ctx.stroke();
+        }
+        ctx.restore();
       }
       if (t.boostT > 0) {
         ctx.fillStyle = 'rgba(255,122,26,0.25)';
@@ -421,6 +497,7 @@ export class MatchView {
       }
     }
 
+    drawDefencesAir(ctx, m, v, this.time);
     for (const p of m.projectiles) this.drawProjectile(ctx, p);
     this.fx.drawOver(ctx);
   }
@@ -428,7 +505,8 @@ export class MatchView {
   /** What stays readable at night, over the dark: energy bars, names and the player's aim. */
   private drawOverlay(ctx: CanvasRenderingContext2D, v: WorldRect, cam: Cam, aim: AimInfo): void {
     const m = this.match;
-    // Energy bars and names over the tanks.
+    // Energy bars and names over the tanks, and what each base needs.
+    drawDefenceLabels(ctx, m, v, cam.player, this.time);
     for (const t of m.tanks) if (t.alive && inView(t, v)) this.drawTankLabel(ctx, t);
 
     const me = cam.player >= 0 ? m.tanks[cam.player]! : null;

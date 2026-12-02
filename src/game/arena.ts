@@ -621,8 +621,11 @@ export function resolveCircle(a: Arena, pos: Vec2, r: number): boolean {
   return hit;
 }
 
-/** A* over the tiles a tank can drive on (8 directions, no cutting corners). Returns tile centres, without the start. */
-export function findPath(a: Arena, from: Vec2, to: Vec2): Vec2[] | null {
+/**
+ * A* over the tiles a tank can drive on (8 directions, no cutting corners). Returns tile centres, without the start. Tiles marked
+ * in `avoid` (deadly ones, like an enemy fence) are never entered.
+ */
+export function findPath(a: Arena, from: Vec2, to: Vec2, avoid?: Uint8Array): Vec2[] | null {
   const sc = clamp(Math.floor(from.x / TILE), 0, a.cols - 1);
   const sr = clamp(Math.floor(from.y / TILE), 0, a.rows - 1);
   let gc = clamp(Math.floor(to.x / TILE), 0, a.cols - 1);
@@ -672,7 +675,7 @@ export function findPath(a: Arena, from: Vec2, to: Vec2): Vec2[] | null {
       const cc = c + dc;
       const rr = r + dr;
       const t = get(a, cc, rr);
-      if (blocksTank(t)) continue;
+      if (blocksTank(t) || (avoid && avoid[rr * a.cols + cc])) continue;
       if (dc !== 0 && dr !== 0 && (blocksTank(get(a, c + dc, r)) || blocksTank(get(a, c, r + dr)))) continue;
       // Hugging walls is slow: tiles next to a wall cost a little more.
       const j = idx(a, cc, rr);

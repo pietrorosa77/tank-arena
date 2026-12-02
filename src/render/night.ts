@@ -124,6 +124,25 @@ export class NightLayer {
     };
 
     for (const lamp of this.lamps) glow(lamp.x, lamp.y, 210, 0.75, '#ffd890', 0.18);
+    for (const b of m.bumpers) glow(b.x, b.y, 70, 0.6 + 0.4 * b.flash, '#8fd8ff', 0.25);
+    for (const d of m.defences) {
+      const owner = m.tanks[d.team]!;
+      if (owner.out) continue;
+      if (d.fenceUp) {
+        const n = Math.max(8, Math.ceil((Math.PI * 2 * d.ringR) / 90));
+        for (let k = 0; k < n; k++) {
+          const a = (k / n) * Math.PI * 2 + view.time * 0.2;
+          glow(d.base.x + Math.cos(a) * d.ringR, d.base.y + Math.sin(a) * d.ringR, 60, 0.55, owner.color, 0.25);
+        }
+        for (const b of d.balloons) if (b.alive) glow(b.x, b.y - 14, 45, 0.6, owner.color, 0.3);
+        if (d.chicken?.alive) glow(d.chicken.x, d.chicken.y, 40, 0.5);
+      }
+      for (const g of d.gens) if (g.alive) glow(g.x, g.y, 55, 0.6, owner.color, 0.35);
+      if (m.shieldUp(d.team)) {
+        const f = m.flags[d.team]!;
+        glow(f.x, f.y, 70, 0.6, owner.color, 0.3);
+      }
+    }
     for (const t of m.tanks) {
       const b = m.baseOf(t.id);
       if (!t.out) glow(b.x, b.y, 120, 0.7, t.color, 0.3);

@@ -2,10 +2,14 @@ import { clamp, wrapAngle, type Vec2 } from '../core/math';
 import { Rng } from '../core/rng';
 import { blocksShot, clearPath, CRATE, findPath, lineOfSight, TILE, tileAt } from './arena';
 import { FLAG_LOCK_TIME, WEAPONS, type WeaponId } from './data';
+import type { Chicken } from './defences';
 import type { Match } from './match';
 import { steerTo, type Tank } from './tank';
 
-type GoalKind = 'home' | 'chase' | 'return' | 'pickup' | 'flag' | 'hunt' | 'defend' | 'roam';
+type GoalKind = 'home' | 'chase' | 'return' | 'pickup' | 'flag' | 'task' | 'hunt' | 'defend' | 'roam';
+
+/** Something to shoot that is not a tank: a balloon or a shield generator. */
+type Objective = { x: number; y: number; alive: boolean };
 
 /** How each difficulty plays: aiming error (rad), reaction time (s), how much it leads a moving target, thinking interval (s). */
 const SKILL = [
@@ -38,6 +42,10 @@ export class TankAI {
   private planT = 0;
   private planFlag = false;
   private roamPoint: Vec2 | null = null;
+  /** A balloon or generator to shoot, for a base's task. */
+  private objective: Objective | null = null;
+  /** A chicken to run over. */
+  private chicken: Chicken | null = null;
 
   constructor(tankId: number, seed: number) {
     this.tankId = tankId;
@@ -79,10 +87,12 @@ export class TankAI {
     const myFlag = m.flags[t.id]!;
     const home = m.baseOf(t.id);
 
-    const set = (kind: GoalKind, p: Vec2, tankId = -1) => {
+    const set = (kind: GoalKind, p: Vec2, tankId = -1, objective: Objective | null = null, chicken: Chicken | null = null) => {
       this.goalKind = kind;
       this.goal = { x: p.x, y: p.y };
       this.goalTank = tankId;
+      this.objective = objective;
+      this.chicken = chicken;
     };
 
     // 1. Carrying a flag: go home, nothing else matters.
@@ -125,6 +135,23 @@ export class TankAI {
     if (this.planFlag && m.time >= FLAG_LOCK_TIME - 4) {
       const flags = m.flags.filter((f) => f.team !== t.id && (f.state === 'home' || f.state === 'dropped'));
       const flag = nearest(flags, t, Infinity);
+      const d = flag && flag.state === 'home' ? m.defences[flag.team] : undefined;
+      if (flag && d) {
+        // The base's defences first: its task opens the fence, its generators drop the shield.
+        const inside = Math.hypot(t.x - d.base.x, t.y - d.base.y) < d.ringR;
+        if (m.fenceUp(d.team) && !inside) {
+          if (d.task === 'chicken' && d.chicken?.alive) return set('task', d.chicken, -1, null, d.chicken);
+          const b = nearest(d.balloons.filter((k) => k.alive), t, Infinity);
+          if (b) return set('task', b, -1, b);
+        } else if (m.shieldUp(d.team)) {
+          const g = nearest(d.gens.filter((k) => k.alive), t, Infinity);
+          if (g) {
+            // Shoot it from a little way off, on our side of it.
+            const a = Math.atan2(t.y - g.y, t.x - g.x);
+            return set('task', { x: g.x + Math.cos(a) * 140, y: g.y + Math.sin(a) * 140 }, -1, g);
+          }
+        }
+      }
       if (flag) return set('flag', flag);
     }
     const prey = nearest(enemies, t, Infinity);
@@ -179,6 +206,16 @@ export class TankAI {
         this.goal.y = g.y;
       }
     }
+    if (this.chicken?.alive && this.goal) {
+      this.goal.x = this.chicken.x;
+      this.goal.y = this.chicken.y;
+      // Close and in the open: run it down directly.
+      if (Math.hypot(this.chicken.x - t.x, this.chicken.y - t.y) < 220 && clearPath(m.arena, t.x, t.y, this.chicken.x, this.chicken.y, t.radius * 0.9)) {
+        steerTo(t, Math.atan2(this.chicken.y - t.y, this.chicken.x - t.x), 1, false);
+        this.keepSafe(m, t);
+        return;
+      }
+    }
 
     if (t.stuckT > 0.5 && this.reverseT <= 0) {
       this.reverseT = this.rng.range(0.4, 0.8);
@@ -189,6 +226,7 @@ export class TankAI {
       this.reverseT -= _dt;
       c.throttle = -1;
       c.turn = this.strafe;
+      this.keepSafe(m, t);
       return;
     }
 
@@ -204,10 +242,11 @@ export class TankAI {
         const bias = clamp((d - want) / want, -1, 1) * 0.9;
         const ang = toward + this.strafe * (Math.PI / 2 - bias);
         const ahead = 70;
-        if (!clearPath(m.arena, t.x, t.y, t.x + Math.cos(ang) * ahead, t.y + Math.sin(ang) * ahead, t.radius * 0.9)) {
+        if (!clearPath(m.arena, t.x, t.y, t.x + Math.cos(ang) * ahead, t.y + Math.sin(ang) * ahead, t.radius * 0.9) || m.deadlyAt(t.id, t.x + Math.cos(ang) * ahead, t.y + Math.sin(ang) * ahead, t.radius + 8)) {
           this.strafe = this.strafe === 1 ? -1 : 1;
         }
         steerTo(t, ang, 0.85, true);
+        this.keepSafe(m, t);
         return;
       }
     }
@@ -219,10 +258,10 @@ export class TankAI {
     }
 
     const moved = this.pathGoal ? Math.hypot(this.pathGoal.x - this.goal.x, this.pathGoal.y - this.goal.y) : Infinity;
-    if (this.pathT <= 0 || moved > TILE * 2 || this.path.length === 0) {
+    if (this.pathT <= 0 || moved > TILE * 2) {
       this.pathT = this.rng.range(0.8, 1.4);
       this.pathGoal = { x: this.goal.x, y: this.goal.y };
-      this.path = findPath(m.arena, t, this.goal) ?? [];
+      this.path = findPath(m.arena, t, reachable(m, t, this.goal), m.dangerMap(t)) ?? [];
     }
     while (this.path.length > 1 && Math.hypot(this.path[0]!.x - t.x, this.path[0]!.y - t.y) < TILE * 0.6) this.path.shift();
     if (this.path.length === 0) {
@@ -247,6 +286,20 @@ export class TankAI {
       return;
     }
     steerTo(t, Math.atan2(next.y - t.y, next.x - t.x), last ? clamp(dist / 80, 0.3, 1) : 1, false);
+    this.keepSafe(m, t);
+  }
+
+  /** A last look ahead: about to touch an enemy fence or shield, back off instead. */
+  private keepSafe(m: Match, t: Tank): void {
+    const c = t.control;
+    const ahead = 0.3;
+    const dir = Math.sign(c.throttle) || 1;
+    const x = t.x + t.vx * ahead + Math.cos(t.angle) * dir * 24;
+    const y = t.y + t.vy * ahead + Math.sin(t.angle) * dir * 24;
+    if (!m.deadlyAt(t.id, x, y, t.radius + 6)) return;
+    c.throttle = -dir;
+    c.turn = this.strafe;
+    this.pathT = Math.min(this.pathT, 0.3);
   }
 
   private preferredRange(t: Tank): number {
@@ -310,6 +363,21 @@ export class TankAI {
       }
     }
 
+    const obj = this.objective;
+    if (!target && obj?.alive) {
+      const d = Math.hypot(obj.x - t.x, obj.y - t.y);
+      if (d < 520 && lineOfSight(m.arena, t.x, t.y, obj.x, obj.y)) {
+        const w: WeaponId = t.ammo.minigun > 0 ? 'minigun' : t.ammo.ricochet > 0 ? 'ricochet' : 'cannon';
+        if (w !== t.weapon) c.selectWeapon = w;
+        const aim = Math.atan2(obj.y - t.y, obj.x - t.x) + this.aimErr * 0.5;
+        c.aim = aim;
+        c.aimDist = d;
+        const muzzleX = t.x + Math.cos(t.turret) * (t.radius + 14);
+        const muzzleY = t.y + Math.sin(t.turret) * (t.radius + 14);
+        c.fire = Math.abs(wrapAngle(t.turret - aim)) < 0.12 && !blocksShot(tileAt(m.arena, muzzleX, muzzleY));
+        return;
+      }
+    }
     if (!target) {
       // Nothing to shoot: look where we are going.
       c.aim = Math.atan2(t.vy, t.vx);
@@ -351,6 +419,27 @@ export class TankAI {
     const clear = t.weapon === 'mortar' || !blocksShot(tileAt(m.arena, muzzleX, muzzleY));
     c.fire = aimed && clear && d < range && (los || t.weapon === 'mortar');
   }
+}
+
+/**
+ * Where to drive to get at `goal`: behind an enemy fence that is up (with us outside it) or a shield that is up, the nearest
+ * safe spot outside it instead, to fight from there (shots fly over fences).
+ */
+function reachable(m: Match, t: Tank, goal: Vec2): Vec2 {
+  for (const d of m.defences) {
+    if (d.team === t.id) continue;
+    const out = Math.hypot(t.x - d.base.x, t.y - d.base.y) > d.ringR;
+    if (m.fenceUp(d.team) && out && Math.hypot(goal.x - d.base.x, goal.y - d.base.y) < d.ringR + TILE) {
+      const a = Math.atan2(t.y - d.base.y, t.x - d.base.x);
+      return { x: d.base.x + Math.cos(a) * (d.ringR + TILE * 1.6), y: d.base.y + Math.sin(a) * (d.ringR + TILE * 1.6) };
+    }
+    const f = m.flags[d.team]!;
+    if (m.shieldUp(d.team) && Math.hypot(goal.x - f.x, goal.y - f.y) < 36 + TILE) {
+      const a = Math.atan2(t.y - f.y, t.x - f.x);
+      return { x: f.x + Math.cos(a) * (36 + TILE * 1.5), y: f.y + Math.sin(a) * (36 + TILE * 1.5) };
+    }
+  }
+  return goal;
 }
 
 function nearest<T extends Vec2>(items: T[], from: Vec2, max: number): T | null {

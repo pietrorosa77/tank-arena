@@ -22,7 +22,10 @@ export interface SetupPrefs {
   count: number;
   arena: string;
   difficulty: Difficulty;
+  /** How many times a tank must be destroyed to be beaten (2 to 5). */
   lives: number;
+  /** Electric fences and flag shields around the bases. */
+  defences: boolean;
   /** Always four, so that a second player keeps their choices while the game is played alone. */
   players: PlayerPrefs[];
 }
@@ -51,7 +54,7 @@ export const defaultSettings = (): Settings => ({
   shake: true,
   night: false,
   rumble: true,
-  setup: { humans: 1, count: 4, arena: 'random', difficulty: 1, lives: 1, players: [0, 1, 2, 3].map(defaultPlayer) },
+  setup: { humans: 1, count: 4, arena: 'random', difficulty: 1, lives: 3, defences: true, players: [0, 1, 2, 3].map(defaultPlayer) },
 });
 
 /** Reads the settings, mending anything missing or out of range. Settings saved before there were several players are kept. */
@@ -88,7 +91,8 @@ export function loadSettings(storage: Pick<Storage, 'getItem'> | null): Settings
         count: inRange(su.count, 2, 8) ? su.count! : d.setup.count,
         arena: typeof su.arena === 'string' ? su.arena : d.setup.arena,
         difficulty: inRange(su.difficulty, 0, DIFFICULTY_NAMES.length - 1) ? (su.difficulty as Difficulty) : d.setup.difficulty,
-        lives: inRange(su.lives, 1, 5) ? su.lives! : d.setup.lives,
+        lives: inRange(su.lives, 2, 5) ? su.lives! : d.setup.lives,
+        defences: typeof su.defences === 'boolean' ? su.defences : d.setup.defences,
         players,
       },
     };

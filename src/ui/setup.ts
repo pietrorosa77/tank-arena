@@ -1,4 +1,4 @@
-import { isPadScheme, KEYSETS, padIndex, SCHEMES, schemeLabel, type Scheme } from '../core/controls';
+import { controlsHelp, fitScheme, isPadScheme, keyName, keysOf, padIndex, SHARED_SCHEMES, SOLO_SCHEMES, schemeLabel, type Scheme } from '../core/controls';
 import { MAX_PLAYERS, type AimMode, type SetupPrefs } from '../core/storage';
 import { generateArena, resolveArena } from '../game/arena';
 import { ARENA_PRESETS, DIFFICULTY_NAMES, TANK_ORDER, TANKS, TEAM_COLORS, TEAM_NAMES, WEAPONS } from '../game/data';
@@ -7,7 +7,7 @@ import { drawTank } from '../render/tankArt';
 import { button, clear, h, optionRow } from './dom';
 import type { AppApi, Screen } from './types';
 
-const LIVES = [1, 2, 3, 5];
+const LIVES = [2, 3, 4, 5];
 
 /** The battle setup: who plays (1 to 4 people, split screen), with which tank, colour and controls, and the battle itself. */
 export function setupScreen(app: AppApi, humans?: number): Screen {
@@ -128,17 +128,26 @@ export function setupScreen(app: AppApi, humans?: number): Screen {
       },
       (cell) => cell.append(h('span', { class: 'swatch', style: `background:${TEAM_COLORS[p.color]}` }), TEAM_NAMES[p.color]!),
     );
+    // What each control does, under the choice.
+    const help = h('table', { class: 'controls-help' });
+    const renderHelp = () => {
+      help.replaceChildren(...controlsHelp(p.controls).map(([what, keys]) => h('tr', null, h('td', null, what), h('td', null, h('kbd', null, keys)))));
+    };
     const controls = optionRow(
       'Controls',
       (d) => {
         // Nor the same keys or pad.
-        do p.controls = cycle(SCHEMES, p.controls, d);
+        const list = prefs.humans === 1 ? SOLO_SCHEMES : SHARED_SCHEMES;
+        do p.controls = cycle(list, p.controls, d);
         while (others().some((o) => o.controls === p.controls));
+        renderHelp();
+        aim.refresh();
         save();
         app.sfx('move');
       },
       (cell) => cell.append(controlsLabel(p.controls)),
     );
+    renderHelp();
     const aim = optionRow(
       'Turret aim',
       () => {
@@ -146,7 +155,7 @@ export function setupScreen(app: AppApi, humans?: number): Screen {
         save();
         app.sfx('move');
       },
-      (cell) => cell.append(aimLabel(p.aim, prefs.humans === 1 ? null : p.controls)),
+      (cell) => cell.append(aimLabel(p.aim, p.controls)),
     );
     for (const r of [model.row, color.row, controls.row, aim.row]) r.addEventListener('focus', () => show(i));
     const solo = prefs.humans === 1;
@@ -157,9 +166,9 @@ export function setupScreen(app: AppApi, humans?: number): Screen {
       h('div', { class: 'opt-row' }, h('div', { class: 'opt-label' }, 'Name'), nameInput),
       model.row,
       color.row,
-      solo ? null : controls.row,
+      controls.row,
+      help,
       aim.row,
-      solo ? h('div', { class: 'hint' }, 'Keys, mouse or any game pad.') : null,
     );
   };
 
@@ -169,9 +178,10 @@ export function setupScreen(app: AppApi, humans?: number): Screen {
     const used = new Set<number>();
     const usedControls = new Set<Scheme>();
     for (const p of active()) {
+      p.controls = fitScheme(p.controls, prefs.humans === 1);
       while (used.has(p.color)) p.color = (p.color + 1) % TEAM_COLORS.length;
       used.add(p.color);
-      while (usedControls.has(p.controls)) p.controls = cycle(SCHEMES, p.controls, 1);
+      while (usedControls.has(p.controls)) p.controls = cycle(prefs.humans === 1 ? SOLO_SCHEMES : SHARED_SCHEMES, p.controls, 1);
       usedControls.add(p.controls);
     }
     clear(playersBox);
@@ -234,7 +244,16 @@ export function setupScreen(app: AppApi, humans?: number): Screen {
       save();
       app.sfx('move');
     },
-    (cell) => cell.append(prefs.lives === 1 ? '1 (destroyed = out)' : `${prefs.lives}`),
+    (cell) => cell.append(`${prefs.lives} (beat a tank ${prefs.lives} times)`),
+  );
+  const defences = optionRow(
+    'Base defences',
+    () => {
+      prefs.defences = !prefs.defences;
+      save();
+      app.sfx('move');
+    },
+    (cell) => cell.append(prefs.defences ? 'ON (fences and flag shields)' : 'OFF (open flags)'),
   );
   const night = optionRow(
     'Time of day',
@@ -255,6 +274,7 @@ export function setupScreen(app: AppApi, humans?: number): Screen {
         players: active().map((p) => ({ name: p.name, model: p.model, color: p.color })),
         difficulty: prefs.difficulty,
         lives: prefs.lives,
+        defences: prefs.defences,
       },
       active().map((p) => ({ controls: p.controls, aim: p.aim })),
     );
@@ -284,6 +304,7 @@ export function setupScreen(app: AppApi, humans?: number): Screen {
         }, 'small')),
         diff.row,
         lives.row,
+        defences.row,
         night.row,
       ),
     ),
@@ -296,17 +317,13 @@ export function setupScreen(app: AppApi, humans?: number): Screen {
   };
 }
 
-/** The turret aim choice, with the keys that turn the turret by hand (`scheme` null for a player alone, who has the mouse too). */
-function aimLabel(aim: AimMode, scheme: Scheme | null): string {
+/** The turret aim choice, with what turns the turret by hand. */
+function aimLabel(aim: AimMode, scheme: Scheme): string {
   if (aim === 'auto') return 'Auto (locks on)';
-  if (scheme === null) return 'Manual (mouse or Z / C)';
-  if (isPadScheme(scheme)) return 'Manual (right stick)';
-  const k = KEYSETS[scheme];
+  if (scheme === 'keyboard') return 'Manual (mouse or Z / C)';
+  const k = keysOf(scheme);
+  if (!k) return 'Manual (right stick)';
   return `Manual (${keyName(k.turretL[0]!)} / ${keyName(k.turretR[0]!)})`;
-}
-
-function keyName(code: string): string {
-  return code.replace(/^Key|^Digit/, '').replace('Numpad', 'Num ').replace('Semicolon', ';').replace('Quote', "'");
 }
 
 /** A control scheme, saying whether its pad is plugged in. */

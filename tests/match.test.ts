@@ -9,6 +9,8 @@ const setup = (over: Partial<MatchSetup> = {}): MatchSetup => ({
   players: [{ name: 'Tester', model: 'bulldog', color: 0 }],
   difficulty: 1,
   lives: 1,
+  // The classic rules: these tests are about flags without fences and shields (tests/defences.test.ts has those).
+  defences: false,
   ...over,
 });
 
@@ -173,14 +175,21 @@ describe('computer tanks', () => {
   it('fight it out to a winner on every arena', () => {
     const summary: string[] = [];
     let steals = 0;
+    let fencesDown = 0;
     let kills = 0;
     for (const [i, preset] of [...ARENA_PRESETS.map((p) => p.id), 'random'].entries()) {
       for (const count of [2, 4, 6]) {
-        const m = new Match(setup({ seed: 50 + i * 7 + count, arena: preset, count, players: [], difficulty: 2 }));
+        const m = new Match(setup({ seed: 50 + i * 7 + count, arena: preset, count, players: [], difficulty: 2, defences: true, lives: 2 }));
         let stolen = 0;
+        let fences = 0;
+        let zaps = 0;
         while (!m.over && m.time < MATCH_TIME_LIMIT + 1) {
           m.step(STEP);
-          for (const e of m.drainEvents()) if (e.type === 'flag' && e.action === 'stolen') stolen++;
+          for (const e of m.drainEvents()) {
+            if (e.type === 'flag' && e.action === 'stolen') stolen++;
+            if (e.type === 'fence' && !e.up) fences++;
+            if (e.type === 'zap') zaps++;
+          }
         }
         expect(m.over).toBe(true);
         expect(m.winner).toBeGreaterThanOrEqual(0);
@@ -188,12 +197,13 @@ describe('computer tanks', () => {
         const f = m.tanks.reduce((s, t) => s + t.stats.flags, 0);
         kills += k;
         steals += stolen;
-        summary.push(`${preset} x${count}: ${m.time.toFixed(0)}s kills ${k} captures ${f} steals ${stolen}`);
+        summary.push(`${preset} x${count}: ${m.time.toFixed(0)}s kills ${k} captures ${f} steals ${stolen} fences down ${fences} zaps ${zaps}`);
+        fencesDown += fences;
       }
     }
     console.log(summary.join('\n'));
     expect(kills).toBeGreaterThan(0);
-    // The computer goes for flags too, not only for tanks.
-    expect(steals).toBeGreaterThan(0);
+    // The computer goes for flags too, not only for tanks: it does the bases' tasks to open their fences.
+    expect(fencesDown).toBeGreaterThan(0);
   });
 });

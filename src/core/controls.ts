@@ -4,9 +4,13 @@
  */
 
 export type KeyScheme = 'wasd' | 'arrows' | 'ijkl' | 'numpad';
-export type Scheme = KeyScheme | 'pad1' | 'pad2' | 'pad3' | 'pad4';
+/** `keyboard` is for a player alone: every key of the first two sets and the mouse. */
+export type Scheme = KeyScheme | 'keyboard' | 'pad1' | 'pad2' | 'pad3' | 'pad4';
 
-export const SCHEMES: Scheme[] = ['wasd', 'arrows', 'ijkl', 'numpad', 'pad1', 'pad2', 'pad3', 'pad4'];
+export const SCHEMES: Scheme[] = ['keyboard', 'wasd', 'arrows', 'ijkl', 'numpad', 'pad1', 'pad2', 'pad3', 'pad4'];
+/** What a player alone can choose, and what each of several players can. */
+export const SOLO_SCHEMES: Scheme[] = ['keyboard', 'pad1', 'pad2', 'pad3', 'pad4'];
+export const SHARED_SCHEMES: Scheme[] = ['wasd', 'arrows', 'ijkl', 'numpad', 'pad1', 'pad2', 'pad3', 'pad4'];
 
 export interface KeySet {
   up: string[];
@@ -52,6 +56,8 @@ export function padIndex(s: Scheme): number {
 
 export function schemeLabel(s: Scheme): string {
   switch (s) {
+    case 'keyboard':
+      return 'Keyboard & mouse';
     case 'wasd':
       return 'Keys: WASD, fire SPACE';
     case 'arrows':
@@ -66,9 +72,68 @@ export function schemeLabel(s: Scheme): string {
 }
 
 /** The usual controls of player `i` (0 to 3) in a game with others. */
-export const defaultScheme = (i: number): Scheme => (['wasd', 'arrows', 'pad1', 'pad2'] as const)[i] ?? 'wasd';
+export const defaultScheme = (i: number): Scheme => (['keyboard', 'arrows', 'pad1', 'pad2'] as const)[i] ?? 'wasd';
+
+/** A choice that makes sense for the number of people playing: alone, the keys of one corner become the whole keyboard. */
+export function fitScheme(s: Scheme, solo: boolean): Scheme {
+  if (solo) return isPadScheme(s) ? s : 'keyboard';
+  return s === 'keyboard' ? 'wasd' : s;
+}
 
 /** The keys of a scheme, or null for a pad. */
 export function keysOf(s: Scheme): KeySet | null {
+  if (s === 'keyboard') return SOLO_KEYS;
   return isPadScheme(s) ? null : KEYSETS[s];
+}
+
+/** How a key code is written on the screen. */
+export function keyName(code: string): string {
+  const named: Record<string, string> = {
+    ArrowUp: '↑', ArrowDown: '↓', ArrowLeft: '←', ArrowRight: '→', Space: 'SPACE', Enter: 'ENTER', ShiftRight: 'R-SHIFT',
+    Comma: ',', Period: '.', Semicolon: ';', Quote: `'`,
+  };
+  if (named[code]) return named[code]!;
+  const m = /^(Key|Digit|Numpad)(.+)$/.exec(code);
+  if (m) return m[1] === 'Numpad' ? `NUM ${m[2]}` : m[2]!;
+  return code.toUpperCase();
+}
+
+const both = (codes: string[]) => codes.map(keyName).join(' / ');
+
+/** What each control does, as rows of (action, keys or buttons), for the setup and the pause menu. */
+export function controlsHelp(s: Scheme): [string, string][] {
+  if (isPadScheme(s)) {
+    return [
+      ['Drive', 'Left stick (the tank heads where you push), or the d-pad'],
+      ['Fire', 'RT, LT or A'],
+      ['Weapons', 'LB / RB (or X / Y)'],
+      ['Turret', 'Right stick'],
+      ['Pause', 'START'],
+    ];
+  }
+  if (s === 'keyboard') {
+    return [
+      ['Drive', 'W A S D or the arrows'],
+      ['Fire', 'SPACE, ENTER or left click'],
+      ['Weapons', 'Q / E, the mouse wheel, or 1 … 0'],
+      ['Turret', 'Mouse, or Z / C'],
+      ['Pause', 'ESC or P  ·  M: sound'],
+    ];
+  }
+  const k = KEYSETS[s];
+  return [
+    ['Drive', `${keyName(k.up[0]!)} ${keyName(k.left[0]!)} ${keyName(k.down[0]!)} ${keyName(k.right[0]!)}`],
+    ['Fire', both(k.fire)],
+    ['Weapons', `${keyName(k.prev[0]!)} / ${keyName(k.next[0]!)}`],
+    ['Turret', `${keyName(k.turretL[0]!)} / ${keyName(k.turretR[0]!)}`],
+    ['Pause', 'ESC'],
+  ];
+}
+
+/** The same, on one short line, for the reminder at the start of a battle. */
+export function controlsHint(s: Scheme): string {
+  return controlsHelp(s)
+    .filter(([a]) => a !== 'Pause')
+    .map(([a, k]) => `${a.toUpperCase()}: ${k.replace(' (the tank heads where you push)', '')}`)
+    .join('   ·   ');
 }

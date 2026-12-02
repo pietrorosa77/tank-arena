@@ -27,14 +27,16 @@ It is built the same way as its sibling [Turbo Mayhem](https://github.com/pietro
 - **Split screen for 2 to 4 people** (**MULTIPLAYER** on the title screen): human against human, with computer tanks or none at all. Each player picks a tank, a colour and their controls: one of four corners of the keyboard or a game pad. Two players split the screen in halves, three or four share a 2x2 grid (with three, the free cell holds a big minimap and the standings).
 - **Turret aim, auto or manual**, chosen by each player (in the battle setup, or the pause menu during a battle). **Auto**: the turret locks on to the nearest enemy in sight by itself (brackets show the target), so on a keyboard you only drive and fire; the mouse, a pad's right stick or the turret keys still take over for a moment when you use them. **Manual**: the turret only moves when you aim it.
 - **Damage you can see**: scorch marks, dents and scratches, a torn-off plate, cracks glowing with embers, blackened paint and finally flames and sparks, as the armour goes.
-- **Two ways to win a duel**: destroy a tank, or steal its flag and drive it onto your own base. The last tank standing wins.
+- **Two ways to win a duel**: destroy a tank as many times as it has lives (2 to 5, you choose), or steal its flag and drive it onto your own base. The last tank standing wins.
+- **Base defences** (switchable): every base is ringed by an **electric fence** that blows up enemies touching it from outside, opened by doing the base's **task** out in the arena (pop its three **balloons** or **run over its chicken**), and its flag sits under a **magnetic shield** that blows up enemies bumping into it, dropped by destroying the owner or the base's two **shield generators**. See [Base defences](#base-defences).
+- **Bumpers** around the arena throw tanks back and deflect shots, and the **reflector** bonus sends every shot that hits you back at whoever fired it.
 - **Six tank models**, each with its own shape, handling, armour and special weapon: a nimble scout, a balanced battle tank, a twin-barrel heavy, a rocket carrier, a dozer-bladed rammer and a hover tank.
 - **Ten weapons** with a turret that turns on its own, independent of the hull: cannon, minigun, homing rockets, flamethrower, ricochet shells, a mortar lobbed over walls, a chain-lightning tesla coil, mines, a piercing railgun and a freezing frost cannon.
 - **Bonuses in the arena**: weapon crates, repair kits, ammo boxes, shields and turbo. Crates can be blown apart and sometimes hide one.
 - **Six arena layouts on six themes** (desert, snow, jungle, city, lava, moon), procedurally generated from a seed: a fortress, a maze, islands joined by bridges, ruins, pillars and a canyon. Every match on a "random" arena is different, and **SAME ARENA** plays one again.
 - **An energy bar over every tank**, with its name, its shield and the flag it carries.
 - **Computer drivers** at three skill levels that hunt, steal flags, chase thieves, defend their base, pick up repairs and weapons, choose the right weapon for the distance, lead moving targets and lob mortars over walls.
-- **Lives**: 1 (destroyed means out), 2, 3 or 5.
+- **Lives**: 2 to 5, the number of times a tank must be destroyed to be beaten.
 - **Game pads**: any Xbox, PlayStation or Switch pad, twin-stick style (left stick drives, right stick aims, trigger fires), in the menus too, and it **rumbles** when you are hit or a blast goes off nearby.
 - **Night mode**: battle in the dark, by headlights, lamps on the walls and the floodlights of the bases; explosions, shots, bonuses and lava light up the night (in **SETTINGS**, the battle setup and the pause menu; add `?night` to the address to try it).
 - **Plays on a phone**: twin-stick touch controls (left thumb drives, right thumb aims and fires).
@@ -61,7 +63,7 @@ Requires Node 18 or newer to build. Any modern browser can play. Add `?mute` to 
 
 Every tank starts at its **base**, a circle with the tank's **flag** in it. A tank is **out** when:
 
-- it is **destroyed** and has no lives left, or
+- it is **destroyed** as many times as it has lives (2 to 5, set in the battle setup), or
 - an enemy **steals its flag** and drives it onto the enemy's own base (whatever lives it has left).
 
 The last tank still in the battle wins.
@@ -74,7 +76,20 @@ The last tank still in the battle wins.
 - Mud slows tanks down (not the hover tank), snow and ice make them slide, water, lava and chasms stop tanks but not shots.
 - A battle that nobody wins ends after 10 minutes; the tank with the most lives and armour wins it.
 
+## Base defences
+
+On unless **BASE DEFENCES** is switched off in the battle setup. To steal a flag, its base's fence **and** shield must both be down.
+
+| Defence | Deadly to | How to bring it down | For how long |
+| --- | --- | --- | --- |
+| **Electric fence**, a ring of posts around the base | Enemies touching it from outside (a tank inside can drive out; the owner passes) | The base's task, out in the arena: pop its 3 balloons, or run over its chicken | 45 s, then back up with a new task |
+| **Flag shield**, a dome over the flag | Enemies bumping into it | Destroy the owner, or destroy both of the base's generators | 30 s after a kill; 45 s after the generators (then rebuilt) |
+
+Shots fly over fences, so you can fight across them and shoot the generators from outside. A label over each base says what it needs, and the roster shows each base's fence (a bolt) and shield (a dome), bright when up. The computer tanks do the tasks too.
+
 ## Controls
+
+Each player picks their controls in the battle setup (**Controls**: keyboard or game pad), and the setup lists what every key or button does; the pause menu shows them again, and a reminder shows at the start of every battle.
 
 | Action | Keyboard and mouse | Game pad | Touch |
 | --- | --- | --- | --- |
@@ -139,6 +154,7 @@ Blasts hurt their owner too, at half strength, and set off mines nearby.
 | **Ammo box** | Refills half of every weapon you carry (or gives a new one) |
 | **Shield** | Absorbs 80 damage for 10 seconds |
 | **Turbo** | Faster hull and turret for 7 seconds |
+| **Reflector** | For 8 seconds every shot that hits you flies back at whoever fired it (the tesla and railgun backfire on the shooter) |
 
 ## Arenas
 
@@ -195,6 +211,8 @@ flowchart TB
 | `core/input.ts`, `core/touch.ts` | Keyboard and mouse; twin-stick touch controls |
 | `core/gamepad.ts`, `core/haptics.ts` | Game pads (standard layout): sticks, buttons, menu presses with key repeat, every pad at once; rumble per pad |
 | `core/controls.ts` | Who drives with what: the four key sets, the keys of a player alone, pads 1 to 4 |
+| `game/defences.ts` | Base defences: fences, tasks (balloons, chickens), shield generators, bumpers |
+| `render/defenceArt.ts` | How the defences, bumpers, balloons and chickens look |
 | `game/aim.ts` | The automatic turret aim (the lock-on of **Turret aim: Auto**) |
 | `core/audio.ts` | Synthesised sound effects and the music sequencer |
 | `core/storage.ts` | Settings and the last setup, in localStorage |
@@ -277,6 +295,6 @@ npm run typecheck    # tsc
 npm run build        # typecheck and build to dist/
 ```
 
-The tests cover the arena generator (every layout, 2 to 8 tanks, many seeds: bases clear, apart and reachable), the rules (flag lock and guard, capture, drop and return, lives and respawns, shields, bonuses, ammunition, weapon switching), whole battles among computer tanks on every arena, the game pad (sticks and dead zone, presses and menu repeat, the pad in use), rumble, the lamps of the night, the settings, several players (no computer tanks, distinct colours, when the battle ends), the automatic turret aim (and each player's choice of auto or manual) and the key sets.
+The tests cover the arena generator (every layout, 2 to 8 tanks, many seeds: bases clear, apart and reachable), the rules (flag lock and guard, capture, drop and return, lives and respawns, shields, bonuses, ammunition, weapon switching), whole battles among computer tanks on every arena, the game pad (sticks and dead zone, presses and menu repeat, the pad in use), rumble, the lamps of the night, the settings, several players (no computer tanks, distinct colours, when the battle ends), the automatic turret aim (and each player's choice of auto or manual), the key sets, and the base defences (fences, tasks, shields, generators), bumpers and the reflector.
 
 `.github/workflows/pages.yml` tests, builds and publishes the game to GitHub Pages on every push to `main`, like Turbo Mayhem.
