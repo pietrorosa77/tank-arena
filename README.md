@@ -32,6 +32,8 @@ It is built the same way as its sibling [Turbo Mayhem](https://github.com/pietro
 - **An energy bar over every tank**, with its name, its shield and the flag it carries.
 - **Computer drivers** at three skill levels that hunt, steal flags, chase thieves, defend their base, pick up repairs and weapons, choose the right weapon for the distance, lead moving targets and lob mortars over walls.
 - **Lives**: 1 (destroyed means out), 2, 3 or 5.
+- **Game pads**: any Xbox, PlayStation or Switch pad, twin-stick style (left stick drives, right stick aims, trigger fires), in the menus too, and it **rumbles** when you are hit or a blast goes off nearby.
+- **Night mode**: battle in the dark, by headlights, lamps on the walls and the floodlights of the bases; explosions, shots, bonuses and lava light up the night (in **SETTINGS**, the battle setup and the pause menu; add `?night` to the address to try it).
 - **Plays on a phone**: twin-stick touch controls (left thumb drives, right thumb aims and fires).
 - **A battle behind the menus**: computer tanks fight on the title screen.
 
@@ -50,7 +52,7 @@ npm run build        # outputs dist/
 
 `dist/index.html` also works when opened straight from disk (double-click it); no web server is needed. `npm run preview` serves the build locally.
 
-Requires Node 18 or newer to build. Any modern browser can play. Add `?mute` to the address to switch every sound and the music off for that visit.
+Requires Node 18 or newer to build. Any modern browser can play. Add `?mute` to the address to switch every sound and the music off for that visit, and `?night` to play at night.
 
 ## How to play
 
@@ -71,18 +73,18 @@ The last tank still in the battle wins.
 
 ## Controls
 
-| Action | Keyboard and mouse | Touch |
-| --- | --- | --- |
-| Drive forwards / backwards | **W / S** or **↑ / ↓** | Left thumb: the tank heads where you push |
-| Turn the hull | **A / D** or **← / →** | |
-| Aim the turret | **Mouse** (or **J / L** without one) | Right thumb |
-| Fire | **Left click**, **Space** or **K** | Push the right thumb far out |
-| Previous / next weapon | **Q / E** or the **mouse wheel** | **WEAPON** button |
-| Pick a weapon | **1 … 0** | |
-| Pause | **Esc** or **P** | **II** button |
-| Sound on / off | **M** | |
+| Action | Keyboard and mouse | Game pad | Touch |
+| --- | --- | --- | --- |
+| Drive | **W / S** or **↑ / ↓** forwards / backwards | **Left stick**: the tank heads where you push (or the **d-pad** like the keys) | Left thumb: the tank heads where you push |
+| Turn the hull | **A / D** or **← / →** | | |
+| Aim the turret | **Mouse** (or **J / L** without one) | **Right stick** (further out lobs the mortar further) | Right thumb |
+| Fire | **Left click**, **Space** or **K** | **RT**, **LT** or **A** | Push the right thumb far out |
+| Previous / next weapon | **Q / E** or the **mouse wheel** | **LB / RB** (or **X / Y**) | **WEAPON** button |
+| Pick a weapon | **1 … 0** | | |
+| Pause | **Esc** or **P** | **START** (again to resume) | **II** button |
+| Sound on / off | **M** | | |
 
-The menus work with the arrow keys, **Enter** and **Esc** as well as the mouse.
+The menus work with the arrow keys, **Enter** and **Esc**, with a game pad (**d-pad** or **left stick**, **A** to choose, **B** to go back) and with the mouse. The game plays with whichever pad was used last. Rumble can be switched off in **SETTINGS** (it works in Chrome and Edge).
 
 ## Tanks
 
@@ -139,10 +141,10 @@ Blasts hurt their owner too, at half strength, and set off mines nearby.
 
 ## How the program is built
 
-The game is a TypeScript program built with Vite. It has **no runtime dependencies**: the browser's own Canvas 2D, Web Audio and storage APIs do all the work. As in Turbo Mayhem, the code is split into four folders, and the dependencies between them only go one way:
+The game is a TypeScript program built with Vite. It has **no runtime dependencies**: the browser's own Canvas 2D, Web Audio, Gamepad and storage APIs do all the work. As in Turbo Mayhem, the code is split into four folders, and the dependencies between them only go one way:
 
 - **`src/game`** is the simulation. It knows nothing about the browser (it only borrows the pure helpers `math.ts` and `rng.ts` from `core`), so whole battles run in the unit tests.
-- **`src/core`** wraps the browser: keys, mouse, touch, sound, saving.
+- **`src/core`** wraps the browser: keys, mouse, game pads, touch, sound, saving.
 - **`src/render`** draws a `Match` on a canvas. It reads the simulation and never changes it.
 - **`src/ui`** holds the menus and the `App` controller that ties everything together.
 
@@ -151,10 +153,10 @@ The game is a TypeScript program built with Vite. It has **no runtime dependenci
 ```mermaid
 flowchart TB
     UI["<b>src/ui</b><br/>the App controller and the screens:<br/>title, setup, help, settings, pause, results"]
-    REN["<b>src/render</b><br/>MatchView, arena canvas, tank art,<br/>effects, HUD"]
-    CORE["<b>src/core</b><br/>keyboard and mouse, touch sticks, audio, settings"]
+    REN["<b>src/render</b><br/>MatchView, arena canvas, tank art,<br/>effects, night layer, HUD"]
+    CORE["<b>src/core</b><br/>keyboard and mouse, game pads and rumble,<br/>touch sticks, audio, settings"]
     GAME["<b>src/game</b><br/>Match, tanks, weapons, flags, pickups,<br/>AI, arena generator, game data"]
-    WEB["<b>The browser</b><br/>keyboard, mouse, touch, Canvas 2D, DOM,<br/>Web Audio, localStorage"]
+    WEB["<b>The browser</b><br/>keyboard, mouse, Gamepad API, touch, Canvas 2D, DOM,<br/>Web Audio, localStorage"]
 
     UI --> REN
     UI --> CORE
@@ -177,6 +179,7 @@ flowchart TB
 | `game/match.ts` | A battle: one fixed step of the simulation, weapons, flags, bonuses, the rules |
 | `game/ai.ts` | The computer driver of a tank |
 | `core/input.ts`, `core/touch.ts` | Keyboard and mouse; twin-stick touch controls |
+| `core/gamepad.ts`, `core/haptics.ts` | Game pads (standard layout): sticks, buttons, menu presses with key repeat; rumble |
 | `core/audio.ts` | Synthesised sound effects and the music sequencer |
 | `core/storage.ts` | Settings and the last setup, in localStorage |
 | `render/arenaArt.ts` | The arena painted once into an off-screen canvas, plus scorch marks and track prints |
@@ -184,6 +187,7 @@ flowchart TB
 | `render/view.ts` | `MatchView`: camera, events into effects, sounds and messages, the world |
 | `render/hud.ts` | Armour, weapons, the roster, the minimap, messages, arrows, touch sticks |
 | `render/effects.ts` | Particles, explosions, beams, screen shake |
+| `render/night.ts` | Night mode: the dark, cut open by headlights, lamps, bases and every glow |
 | `ui/app.ts` | The loop, the screens, the match being played |
 
 ### The screens
@@ -220,7 +224,8 @@ sequenceDiagram
     participant C as Canvas
 
     B->>A: frame(now)
-    A->>A: feedControls: keys, mouse and touch into the player's TankControl
+    A->>A: PadInput.poll: pad presses (menus, pause, weapons)
+    A->>A: feedControls: keys, mouse, touch and pad into the player's TankControl
     loop fixed steps of 1/120 s
         A->>M: step()
     end
@@ -229,6 +234,7 @@ sequenceDiagram
     V->>V: effects, sounds, messages, track prints, camera
     A->>V: render(ctx, w, h)
     V->>C: arena canvas, bases, mines, bonuses, tanks, flags, shots, effects, energy bars
+    V->>C: at night, the dark with the lights cut out of it (render/night.ts), under the energy bars
     V->>C: HUD
     A->>A: results screen 2 s after the battle is over
 ```
@@ -254,6 +260,6 @@ npm run typecheck    # tsc
 npm run build        # typecheck and build to dist/
 ```
 
-The tests cover the arena generator (every layout, 2 to 8 tanks, many seeds: bases clear, apart and reachable), the rules (flag lock and guard, capture, drop and return, lives and respawns, shields, bonuses, ammunition, weapon switching) and whole battles among computer tanks on every arena.
+The tests cover the arena generator (every layout, 2 to 8 tanks, many seeds: bases clear, apart and reachable), the rules (flag lock and guard, capture, drop and return, lives and respawns, shields, bonuses, ammunition, weapon switching), whole battles among computer tanks on every arena, the game pad (sticks and dead zone, presses and menu repeat, the pad in use), rumble, the lamps of the night and the settings.
 
 `.github/workflows/pages.yml` tests, builds and publishes the game to GitHub Pages on every push to `main`, like Turbo Mayhem.

@@ -142,6 +142,14 @@ export function setupScreen(app: AppApi): Screen {
     },
     (cell) => cell.append(prefs.lives === 1 ? '1 (destroyed = out)' : `${prefs.lives}`),
   );
+  const night = optionRow(
+    'Time of day',
+    () => {
+      app.setSettings({ night: !app.settings().night });
+      app.sfx('move');
+    },
+    (cell) => cell.append(app.settings().night ? 'Night' : 'Day'),
+  );
 
   const start = () => {
     save();
@@ -188,6 +196,7 @@ export function setupScreen(app: AppApi): Screen {
         }, 'small')),
         diff.row,
         lives.row,
+        night.row,
       ),
     ),
     h('div', { class: 'menu row' }, button('BACK', () => app.openTitle()), button('START BATTLE', start, 'primary')),

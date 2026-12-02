@@ -15,6 +15,10 @@ export interface Settings {
   music: boolean;
   /** Screen shake on explosions. */
   shake: boolean;
+  /** Battles in the dark, by headlights and lamps. */
+  night: boolean;
+  /** Game pad vibration. */
+  rumble: boolean;
   setup: SetupPrefs;
 }
 
@@ -24,6 +28,8 @@ export const defaultSettings = (): Settings => ({
   sound: true,
   music: true,
   shake: true,
+  night: false,
+  rumble: true,
   setup: { count: 4, arena: 'random', model: 'bulldog', color: 0, difficulty: 1, lives: 1, name: 'Player' },
 });
 
@@ -39,6 +45,8 @@ export function loadSettings(storage: Pick<Storage, 'getItem'> | null): Settings
       sound: typeof s.sound === 'boolean' ? s.sound : d.sound,
       music: typeof s.music === 'boolean' ? s.music : d.music,
       shake: typeof s.shake === 'boolean' ? s.shake : d.shake,
+      night: typeof s.night === 'boolean' ? s.night : d.night,
+      rumble: typeof s.rumble === 'boolean' ? s.rumble : d.rumble,
       setup: {
         count: inRange(su.count, 2, 8) ? su.count! : d.setup.count,
         arena: typeof su.arena === 'string' ? su.arena : d.setup.arena,

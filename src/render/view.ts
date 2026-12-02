@@ -8,6 +8,7 @@ import { ArenaCanvas } from './arenaArt';
 import { healthColor, rgba, shade } from './color';
 import { Effects } from './effects';
 import { drawHud } from './hud';
+import { NightLayer } from './night';
 import { drawFlag, drawTank } from './tankArt';
 
 export interface Message {
@@ -40,9 +41,15 @@ export class MatchView {
   /** Screen size of the last frame, for the mouse. */
   private vw = 1;
   private vh = 1;
-  private shakeX = 0;
-  private shakeY = 0;
+  /** How far the picture is shaken off centre in this frame (px). */
+  shakeX = 0;
+  shakeY = 0;
   shakeOn = true;
+  /** Battle in the dark: only how it looks changes, so it can be switched in the middle of one. */
+  night = false;
+  private nightLayer: NightLayer | null = null;
+  /** Called with how hard something hit the player (for the game pad's rumble). */
+  onImpact: ((amount: number) => void) | null = null;
 
   constructor(
     readonly match: Match,
@@ -152,17 +159,23 @@ export class MatchView {
         if (e.weapon !== 'flamer' && e.weapon !== 'mines' && e.weapon !== 'tesla') this.fx.muzzle(e.x, e.y, e.angle, w.color, e.weapon === 'minigun' ? 0.6 : 1);
         if (e.weapon !== 'mines') this.sound(e.weapon, e.x, e.y);
         if (e.tank === this.focus && (e.weapon === 'cannon' || e.weapon === 'railgun' || e.weapon === 'mortar')) this.fx.shake = Math.min(14, this.fx.shake + 1.5);
+        if (e.tank === me && (e.weapon === 'cannon' || e.weapon === 'railgun' || e.weapon === 'mortar' || e.weapon === 'rockets')) this.onImpact?.(1.2);
         break;
       }
       case 'hit':
         this.fx.sparks(e.x, e.y, WEAPONS[e.weapon].color, e.weapon === 'minigun' ? 2 : 6, 200);
         if (e.target >= 0) this.sound('hit', e.x, e.y);
+        if (e.target === me) this.onImpact?.(e.dmg / 3);
         if (e.target >= 0 && e.dmg >= 1 && (e.target === me || m.tanks[e.target]!.lastHitBy === me)) this.fx.text(e.x, e.y - 10, `-${Math.round(e.dmg)}`, e.target === me ? '#ff7070' : '#ffe38a');
         break;
       case 'explosion':
         this.fx.explosion(e.x, e.y, e.radius, e.color);
         this.ground.scorch(e.x, e.y, e.radius * 0.8);
         this.sound(e.radius >= 60 ? 'bigExplosion' : 'explosion', e.x, e.y);
+        if (me >= 0 && m.tanks[me]!.alive) {
+          const d = Math.hypot(m.tanks[me]!.x - e.x, m.tanks[me]!.y - e.y);
+          this.onImpact?.((e.radius / 6) * Math.max(0, 1 - d / (e.radius * 3)));
+        }
         break;
       case 'beam':
         this.fx.beam(e.weapon, e.points);
@@ -182,7 +195,10 @@ export class MatchView {
         const t = m.tanks[e.tank]!;
         this.fx.debris(e.x, e.y, shade(t.color, -0.3), 16);
         this.fx.debris(e.x, e.y, '#333', 10);
-        if (e.tank === me) this.say(e.by >= 0 && e.by !== me ? `Destroyed by ${this.name(e.by)}!` : 'Your tank was destroyed!', '#ff6b6b');
+        if (e.tank === me) {
+          this.say(e.by >= 0 && e.by !== me ? `Destroyed by ${this.name(e.by)}!` : 'Your tank was destroyed!', '#ff6b6b');
+          this.onImpact?.(12);
+        }
         else if (e.by === me) this.say(`You destroyed ${t.name}!`, '#ffd23f');
         break;
       }
@@ -256,18 +272,28 @@ export class MatchView {
 
     ctx.fillStyle = '#07080c';
     ctx.fillRect(0, 0, w, h);
-    ctx.save();
-    ctx.translate(w / 2 + this.shakeX, h / 2 + this.shakeY);
-    ctx.scale(this.zoom, this.zoom);
-    ctx.translate(-this.camX, -this.camY);
     const view = { x0: this.camX - halfW - 40, y0: this.camY - halfH - 40, x1: this.camX + halfW + 40, y1: this.camY + halfH + 40 };
-    this.drawWorld(ctx, view, aim);
+    const toWorld = () => {
+      ctx.save();
+      ctx.translate(w / 2 + this.shakeX, h / 2 + this.shakeY);
+      ctx.scale(this.zoom, this.zoom);
+      ctx.translate(-this.camX, -this.camY);
+    };
+    toWorld();
+    this.drawWorld(ctx, view);
+    ctx.restore();
+    if (this.night) {
+      this.nightLayer ??= new NightLayer(this.match.arena);
+      this.nightLayer.draw(ctx, this, w, h);
+    }
+    toWorld();
+    this.drawOverlay(ctx, view, aim);
     ctx.restore();
 
     if (hud) drawHud(ctx, this, w, h, aim);
   }
 
-  private drawWorld(ctx: CanvasRenderingContext2D, v: { x0: number; y0: number; x1: number; y1: number }, aim: AimInfo): void {
+  private drawWorld(ctx: CanvasRenderingContext2D, v: { x0: number; y0: number; x1: number; y1: number }): void {
     const m = this.match;
     const a = m.arena;
     const sx = clamp(Math.floor(v.x0), 0, a.w);
@@ -323,7 +349,11 @@ export class MatchView {
 
     for (const p of m.projectiles) this.drawProjectile(ctx, p);
     this.fx.drawOver(ctx);
+  }
 
+  /** What stays readable at night, over the dark: energy bars, names and the player's aim. */
+  private drawOverlay(ctx: CanvasRenderingContext2D, v: { x0: number; y0: number; x1: number; y1: number }, aim: AimInfo): void {
+    const m = this.match;
     // Energy bars and names over the tanks.
     for (const t of m.tanks) if (t.alive && inView(t, v)) this.drawTankLabel(ctx, t);
 

@@ -22,6 +22,15 @@ export function helpScreen(app: AppApi): Screen {
         ['Esc or P', 'Pause'],
         ['M', 'Sound on / off'],
       ];
+  const pad: [string, string][] = [
+    ['Left stick', 'Drive: the tank heads where you push'],
+    ['D-pad', 'Forwards / backwards, turn the hull'],
+    ['Right stick', 'Aim the turret (push further to lob the mortar further)'],
+    ['RT, LT or A', 'Fire'],
+    ['LB / RB (or X / Y)', 'Previous / next weapon'],
+    ['START', 'Pause (and resume)'],
+    ['Menus', 'D-pad or left stick to move, A to choose, B to go back'],
+  ];
   const el = h(
     'div',
     { class: 'screen help' },
@@ -45,6 +54,10 @@ export function helpScreen(app: AppApi): Screen {
         ),
         h('h2', null, 'Controls'),
         h('table', { class: 'keys' }, ...keys.map(([k, d]) => h('tr', null, h('td', null, h('kbd', null, k)), h('td', null, d)))),
+        h('h2', null, 'Game pad'),
+        h('table', { class: 'keys' }, ...pad.map(([k, d]) => h('tr', null, h('td', null, h('kbd', null, k)), h('td', null, d)))),
+        h('h2', null, 'Night mode'),
+        h('p', null, 'Fight in the dark, by headlights, lamps and the glow of your base (SETTINGS, the battle setup or the pause menu). Explosions, shots, bonuses and lava light up the night.'),
       ),
       h(
         'div',

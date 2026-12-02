@@ -104,6 +104,26 @@ export class Effects {
     if (weapon === 'railgun') this.shake = Math.min(14, this.shake + 3);
   }
 
+  /** The effects that give off light, for the night: flashes, fire, rings and beams. */
+  forEachLight(fn: (x: number, y: number, radius: number, alpha: number, color: string) => void): void {
+    for (const p of this.ps) {
+      const k = p.life / p.max;
+      if (p.kind === 'flash') fn(p.x, p.y, p.size * 2.2, k, p.color);
+      else if (p.kind === 'fire') fn(p.x, p.y, p.size * 3, k * 0.5, '#ff8a3d');
+      else if (p.kind === 'ring') fn(p.x, p.y, p.size * 1.6, k * 0.8, p.color);
+    }
+    for (const b of this.beams) {
+      const k = b.life / b.max;
+      const color = b.weapon === 'railgun' ? '#ff6bf2' : '#6fe6ff';
+      for (let i = 0; i < b.points.length - 1; i++) {
+        const a = b.points[i]!;
+        const z = b.points[i + 1]!;
+        const n = Math.max(1, Math.ceil(Math.hypot(z.x - a.x, z.y - a.y) / 70));
+        for (let s = 0; s <= n; s++) fn(a.x + ((z.x - a.x) * s) / n, a.y + ((z.y - a.y) * s) / n, 60, k * 0.8, color);
+      }
+    }
+  }
+
   update(dt: number): void {
     this.shake = Math.max(0, this.shake - dt * 30);
     for (let i = this.ps.length - 1; i >= 0; i--) {

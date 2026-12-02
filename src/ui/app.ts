@@ -1,4 +1,6 @@
 import { AudioEngine, type Sfx } from '../core/audio';
+import { menuKey, PadInput, type PadLike, type PadPress } from '../core/gamepad';
+import { Haptics, type RumblePad } from '../core/haptics';
 import { Input } from '../core/input';
 import { loadSettings, saveSettings, type Settings } from '../core/storage';
 import { TouchControls } from '../core/touch';
@@ -41,7 +43,14 @@ export class App implements AppApi {
   private setup: MatchSetup | null = null;
   private dpr = 1;
   private keyTurretAt = -1e9;
+  /** When the right stick of a pad last aimed the turret (ms). */
+  private padAimAt = -1e9;
+  private padAimDist = 320;
   private isTouch: boolean;
+  private pad: PadInput;
+  private haptics: Haptics;
+  /** Night forced on for this visit (`?night` in the address), whatever the settings say. */
+  private nightParam: boolean;
 
   constructor(
     private canvas: HTMLCanvasElement,
@@ -49,10 +58,23 @@ export class App implements AppApi {
   ) {
     this.ctx = canvas.getContext('2d')!;
     this.cfg = loadSettings(safeStorage());
-    this.muted = new URLSearchParams(location.search).has('mute');
+    const params = new URLSearchParams(location.search);
+    this.muted = params.has('mute');
+    this.nightParam = params.has('night');
     this.applyAudio();
     this.input = new Input(canvas);
     this.touch = new TouchControls(canvas);
+    const browserPads = (): readonly (PadLike | null)[] => (typeof navigator.getGamepads === 'function' ? navigator.getGamepads() : []);
+    this.pad = new PadInput(browserPads);
+    this.haptics = new Haptics(
+      () => this.pad.activePad() as RumblePad | null,
+      () => this.cfg.rumble,
+      () => performance.now(),
+    );
+    window.addEventListener('gamepadconnected', () => {
+      this.isTouch = false;
+      this.view?.say('Game pad connected', '#c8cede');
+    });
     this.isTouch = matchMedia('(pointer: coarse)').matches;
     this.input.onKey = (e) => this.onKey(e);
     const unlock = () => {
@@ -140,7 +162,7 @@ export class App implements AppApi {
     this.setup = setup;
     this.match = new Match(setup);
     this.view = new MatchView(this.match, this.audio);
-    this.view.shakeOn = this.cfg.shake;
+    this.prepareView(this.view, true);
     this.view.say('Destroy the enemy tanks or steal their flags!', '#ffd23f');
     this.mode = 'play';
     this.overT = 0;
@@ -172,7 +194,14 @@ export class App implements AppApi {
   private applyAudio(): void {
     this.audio.setSound(this.cfg.sound && !this.muted);
     this.audio.setMusic(this.cfg.music && !this.muted);
-    if (this.view) this.view.shakeOn = this.cfg.shake;
+    if (this.view) this.prepareView(this.view, this.mode !== 'menu');
+  }
+
+  /** Night, shake and rumble as the settings say. */
+  private prepareView(v: MatchView, played: boolean): void {
+    v.shakeOn = played && this.cfg.shake;
+    v.night = this.cfg.night || this.nightParam;
+    v.onImpact = played ? (amount) => this.haptics.impact(amount) : null;
   }
 
   private show(screen: Screen | null): void {
@@ -213,27 +242,52 @@ export class App implements AppApi {
       return true;
     }
     const top = this.topScreen();
-    if (top) {
-      if (e.code === 'Escape' || e.code === 'Backspace') {
-        top.back?.();
-        return true;
-      }
-      // While a button has the focus the browser presses it on Enter by itself; Space is held back from the page, so press it here.
-      const focused = document.activeElement;
-      if (e.code === 'Enter' && focused instanceof HTMLButtonElement) return true;
-      if (e.code === 'Space' && focused instanceof HTMLButtonElement) {
-        focused.click();
-        return true;
-      }
-      const r = navigate(top.el, e.code);
-      if (r === 'moved' || r === 'changed') this.audio.play('move');
-      return r !== null;
-    }
+    if (top) return this.menuKey(top, e.code, false);
     if (this.mode === 'play' && (e.code === 'Escape' || e.code === 'KeyP')) {
       this.pause();
       return true;
     }
     return false;
+  }
+
+  /** A key (or a pad button standing for one) on a menu screen. Returns true when it was used. */
+  private menuKey(top: Screen, code: string, fromPad: boolean): boolean {
+    if (code === 'Escape' || code === 'Backspace') {
+      top.back?.();
+      return true;
+    }
+    // While a button has the focus the browser presses it on Enter by itself; Space is held back from the page, and a pad
+    // button is not a key at all, so press it here.
+    const focused = document.activeElement;
+    if ((code === 'Enter' || code === 'Space') && focused instanceof HTMLButtonElement && top.el.contains(focused)) {
+      if (code === 'Space' || fromPad) focused.click();
+      return true;
+    }
+    const r = navigate(top.el, code);
+    if (r === 'moved' || r === 'changed') this.audio.play('move');
+    return r !== null;
+  }
+
+  /** The presses of the game pad: the menus, or pause and weapons in battle. */
+  private padPresses(presses: PadPress[]): void {
+    for (const p of presses) {
+      this.audio.unlock();
+      const top = this.topScreen();
+      if (top) {
+        if (p === 'pause' && this.mode === 'paused' && top === this.screen) {
+          this.resume();
+          continue;
+        }
+        const code = menuKey(p);
+        if (code) this.menuKey(top, code, true);
+        continue;
+      }
+      if (this.mode !== 'play') continue;
+      const t = this.match?.tanks[this.match.human];
+      if (p === 'pause') this.pause();
+      else if (t && p === 'prevWeapon') t.control.weaponDelta -= 1;
+      else if (t && p === 'nextWeapon') t.control.weaponDelta += 1;
+    }
   }
 
   private pause(): void {
@@ -248,7 +302,7 @@ export class App implements AppApi {
   private startAttract(): void {
     this.match = new Match({ seed: (Math.random() * 2 ** 31) >>> 0, arena: 'random', count: 6, player: null, difficulty: 1, lives: 1 });
     this.view = new MatchView(this.match, this.audio);
-    this.view.shakeOn = false;
+    this.prepareView(this.view, false);
     this.attractT = 0;
   }
 
@@ -268,6 +322,7 @@ export class App implements AppApi {
 
     const m = this.match;
     const v = this.view;
+    this.padPresses(this.pad.poll(now));
     const playing = this.mode === 'play' && !this.topScreen();
     this.touch.enabled = playing;
     if (m && v) {
@@ -311,10 +366,10 @@ export class App implements AppApi {
   }
 
   private mouseAiming(): boolean {
-    return !this.isTouch && this.input.mouseMovedAt > this.keyTurretAt;
+    return !this.isTouch && this.input.mouseMovedAt > this.keyTurretAt && this.input.mouseMovedAt > this.padAimAt;
   }
 
-  /** Reads the keys, mouse and touch into the human tank's controls. Returns the camera's look-ahead. */
+  /** Reads the keys, mouse, touch and game pad into the human tank's controls. Returns the camera's look-ahead. */
   private feedControls(m: Match, v: MatchView, w: number, h: number): { x: number; y: number } | null {
     const t = m.tanks[m.human];
     const presses = this.input.takePresses();
@@ -326,9 +381,10 @@ export class App implements AppApi {
     if (!t) return null;
     const c = t.control;
     const k = this.input;
-    c.throttle = (k.isDown('KeyW', 'ArrowUp') ? 1 : 0) - (k.isDown('KeyS', 'ArrowDown') ? 1 : 0);
-    c.turn = (k.isDown('KeyD', 'ArrowRight') ? 1 : 0) - (k.isDown('KeyA', 'ArrowLeft') ? 1 : 0);
-    c.fire = k.mouseDown || k.isDown('Space', 'KeyK');
+    const pad = this.pad.state;
+    c.throttle = clampUnit((k.isDown('KeyW', 'ArrowUp') ? 1 : 0) - (k.isDown('KeyS', 'ArrowDown') ? 1 : 0) + (pad?.throttle ?? 0));
+    c.turn = clampUnit((k.isDown('KeyD', 'ArrowRight') ? 1 : 0) - (k.isDown('KeyA', 'ArrowLeft') ? 1 : 0) + (pad?.turn ?? 0));
+    c.fire = k.mouseDown || k.isDown('Space', 'KeyK') || !!pad?.fire;
 
     for (const p of presses) {
       if (p === 'KeyQ') c.weaponDelta -= 1;
@@ -348,25 +404,37 @@ export class App implements AppApi {
     let look: { x: number; y: number } | null = null;
     const moveStick = TouchControls.read(this.touch.move);
     if (moveStick && moveStick.amount > 0.15) steerTo(t, moveStick.angle, moveStick.amount, true);
+    else if (pad && pad.move.amount > 0) steerTo(t, pad.move.angle, pad.move.amount, true);
     const aimStick = TouchControls.read(this.touch.aim);
+    if (pad && pad.aim.amount > 0) {
+      this.padAimAt = performance.now();
+      this.padAimDist = 120 + pad.aim.amount * 350;
+    }
     if (aimStick && aimStick.amount > 0.15) {
       c.aim = aimStick.angle;
       c.aimDist = 120 + aimStick.amount * 330;
       c.fire = aimStick.amount > 0.6;
       look = { x: Math.cos(aimStick.angle) * 200, y: Math.sin(aimStick.angle) * 200 };
+    } else if (pad && pad.aim.amount > 0) {
+      c.aim = pad.aim.angle;
+      c.aimDist = this.padAimDist;
+      look = { x: Math.cos(pad.aim.angle) * 120 * (1 + pad.aim.amount), y: Math.sin(pad.aim.angle) * 120 * (1 + pad.aim.amount) };
     } else if (this.mouseAiming()) {
       const p = v.screenToWorld(k.mouseX, k.mouseY);
       c.aim = Math.atan2(p.y - t.y, p.x - t.x);
       c.aimDist = Math.hypot(p.x - t.x, p.y - t.y);
       look = { x: k.mouseX - w / 2, y: k.mouseY - h / 2 };
     } else {
+      // The keys turn the turret; with the pad's right stick let go, it stays where it was pointed.
       c.aim = null;
       c.turretTurn = turretKeys;
-      c.aimDist = 320;
+      c.aimDist = this.padAimAt > this.keyTurretAt ? this.padAimDist : 320;
     }
     return look;
   }
 }
+
+const clampUnit = (v: number): number => Math.max(-1, Math.min(1, v));
 
 function safeStorage(): Storage | null {
   try {

@@ -1,0 +1,114 @@
+import { describe, expect, it } from 'vitest';
+import { BUTTON, PadInput, readPad, readStick, type PadLike } from '../src/core/gamepad';
+import { Haptics, pulseFor, type RumblePad } from '../src/core/haptics';
+import { loadSettings } from '../src/core/storage';
+import { generateArena, TILE, WALL } from '../src/game/arena';
+import { lampSpots, LAMP_SPACING } from '../src/render/night';
+
+function pad(over: { axes?: number[]; down?: number[]; mapping?: string; index?: number } = {}): PadLike {
+  const buttons = Array.from({ length: 17 }, (_, i) => ({ pressed: !!over.down?.includes(i), value: over.down?.includes(i) ? 1 : 0 }));
+  return { index: over.index ?? 0, id: 'Test pad', connected: true, mapping: over.mapping ?? 'standard', axes: over.axes ?? [0, 0, 0, 0], buttons };
+}
+
+describe('game pad', () => {
+  it('reads the twin sticks with a dead zone, the d-pad and the fire buttons', () => {
+    expect(readStick(0.1, 0.1).amount).toBe(0);
+    const s = readPad(pad({ axes: [1, 0, 0, -1], down: [BUTTON.rt, BUTTON.up] }))!;
+    expect(s.move.amount).toBe(1);
+    expect(s.move.angle).toBeCloseTo(0);
+    expect(s.aim.amount).toBe(1);
+    expect(s.aim.angle).toBeCloseTo(-Math.PI / 2);
+    expect(s.fire).toBe(true);
+    expect(s.throttle).toBe(1);
+    expect(readPad(pad({ down: [BUTTON.a] }))!.fire).toBe(true);
+    expect(readPad(pad())!.fire).toBe(false);
+  });
+
+  it('ignores pads without the standard layout', () => {
+    expect(readPad(pad({ mapping: '' }))).toBeNull();
+  });
+
+  it('turns button downs into presses once, and repeats a held menu direction', () => {
+    let current = [pad({ down: [BUTTON.rb] })];
+    const input = new PadInput(() => current);
+    expect(input.poll(0)).toEqual(['nextWeapon']);
+    expect(input.poll(50)).toEqual([]);
+    current = [pad({ down: [BUTTON.down] })];
+    expect(input.poll(100)).toEqual(['down']);
+    expect(input.poll(300)).toEqual([]);
+    expect(input.poll(600)).toEqual(['down']);
+    expect(input.poll(800)).toEqual(['down']);
+    current = [pad()];
+    expect(input.poll(900)).toEqual([]);
+  });
+
+  it('plays with the pad that was used last', () => {
+    let current = [pad({ index: 0 }), pad({ index: 1, axes: [0, 0, 1, 0] })];
+    const input = new PadInput(() => current);
+    input.poll(0);
+    expect(input.state?.index).toBe(1);
+    // Let go: still the same pad, with its stick centred.
+    current = [pad({ index: 0 }), pad({ index: 1 })];
+    input.poll(10);
+    expect(input.state?.index).toBe(1);
+    expect(input.state?.aim.amount).toBe(0);
+  });
+});
+
+describe('rumble', () => {
+  it('feels nothing for a scratch and grows with the impact', () => {
+    expect(pulseFor(0.5)).toBeNull();
+    const knock = pulseFor(2)!;
+    const blast = pulseFor(12)!;
+    expect(blast.strong).toBeGreaterThan(knock.strong);
+    expect(blast.ms).toBeGreaterThan(knock.ms);
+  });
+
+  it('does not cut a heavy rumble short with a light one, and stays quiet when switched off', () => {
+    const played: number[] = [];
+    const rumblePad: RumblePad = { vibrationActuator: { playEffect: (_t, p) => played.push(p.strongMagnitude) } };
+    let now = 0;
+    let on = true;
+    const h = new Haptics(() => rumblePad, () => on, () => now);
+    h.impact(12);
+    now = 50;
+    h.impact(2);
+    expect(played).toHaveLength(1);
+    now = 1000;
+    h.impact(2);
+    expect(played).toHaveLength(2);
+    on = false;
+    now = 5000;
+    h.impact(12);
+    expect(played).toHaveLength(2);
+  });
+});
+
+describe('night lamps', () => {
+  it('stand on walls next to open ground, spread apart, on every layout', () => {
+    for (const layout of ['fortress', 'maze', 'islands', 'rubble', 'pillars', 'canyon'] as const) {
+      const a = generateArena({ layout, theme: 'city', seed: 11, count: 4 });
+      const lamps = lampSpots(a);
+      expect(lamps.length).toBeGreaterThan(3);
+      for (const l of lamps) expect(a.grid[Math.floor(l.y / TILE) * a.cols + Math.floor(l.x / TILE)]).toBe(WALL);
+      for (let i = 0; i < lamps.length; i++) {
+        for (let j = i + 1; j < lamps.length; j++) {
+          const far = Math.abs(lamps[i]!.x - lamps[j]!.x) >= (LAMP_SPACING - 1) * TILE || Math.abs(lamps[i]!.y - lamps[j]!.y) >= (LAMP_SPACING - 1) * TILE;
+          expect(far).toBe(true);
+        }
+      }
+      expect(lampSpots(a)).toEqual(lamps);
+    }
+  });
+});
+
+describe('settings', () => {
+  it('has night off and rumble on by default, and keeps what was saved', () => {
+    const d = loadSettings(null);
+    expect(d.night).toBe(false);
+    expect(d.rumble).toBe(true);
+    const saved = loadSettings({ getItem: () => JSON.stringify({ night: true, rumble: false }) });
+    expect(saved.night).toBe(true);
+    expect(saved.rumble).toBe(false);
+  });
+});
