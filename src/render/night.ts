@@ -10,7 +10,7 @@ import { clamp, type Vec2 } from '../core/math';
 import { hashInts } from '../core/rng';
 import { blocksTank, LIQUID, TILE, WALL, type Arena } from '../game/arena';
 import { PICKUP_INFO, WEAPONS } from '../game/data';
-import type { MatchView } from './view';
+import type { Cam, MatchView } from './view';
 
 /** How dark it is where no light reaches: 0 would be day and 1 pitch black. */
 export const NIGHT_DARKNESS = 0.8;
@@ -62,7 +62,8 @@ export class NightLayer {
     this.lamps = lampSpots(arena);
   }
 
-  draw(ctx: CanvasRenderingContext2D, view: MatchView, w: number, h: number): void {
+  /** Covers the view of camera `cam` (`w` x `h`, drawn from its own corner) with the night. */
+  draw(ctx: CanvasRenderingContext2D, view: MatchView, cam: Cam, w: number, h: number): void {
     const m = view.match;
     const lw = Math.max(1, Math.ceil(w * LIGHT_SCALE));
     const lh = Math.max(1, Math.ceil(h * LIGHT_SCALE));
@@ -71,9 +72,9 @@ export class NightLayer {
       this.canvas.height = lh;
     }
     const lc = this.lctx;
-    const z = view.zoom;
-    const sx = (x: number) => (x - view.camX) * z + w / 2 + view.shakeX;
-    const sy = (y: number) => (y - view.camY) * z + h / 2 + view.shakeY;
+    const z = cam.zoom;
+    const sx = (x: number) => (x - cam.x) * z + w / 2 + cam.shakeX;
+    const sy = (y: number) => (y - cam.y) * z + h / 2 + cam.shakeY;
     const visible = (x: number, y: number, r: number) => {
       const X = sx(x);
       const Y = sy(y);

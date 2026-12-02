@@ -1,27 +1,40 @@
-import type { SetupPrefs } from '../core/storage';
+import { isPadScheme, padIndex, SCHEMES, schemeLabel, type Scheme } from '../core/controls';
+import { MAX_PLAYERS, type SetupPrefs } from '../core/storage';
 import { generateArena, resolveArena } from '../game/arena';
 import { ARENA_PRESETS, DIFFICULTY_NAMES, TANK_ORDER, TANKS, TEAM_COLORS, TEAM_NAMES, WEAPONS } from '../game/data';
 import { drawArenaMap } from '../render/arenaArt';
 import { drawTank } from '../render/tankArt';
-import { button, h, optionRow } from './dom';
+import { button, clear, h, optionRow } from './dom';
 import type { AppApi, Screen } from './types';
 
 const LIVES = [1, 2, 3, 5];
 
-export function setupScreen(app: AppApi): Screen {
-  const prefs: SetupPrefs = { ...app.settings().setup };
+/** The battle setup: who plays (1 to 4 people, split screen), with which tank, colour and controls, and the battle itself. */
+export function setupScreen(app: AppApi, humans?: number): Screen {
+  const saved = app.settings().setup;
+  const prefs: SetupPrefs = { ...saved, players: saved.players.map((p) => ({ ...p })) };
+  if (humans) prefs.humans = Math.min(MAX_PLAYERS, Math.max(1, humans));
+  prefs.count = Math.max(prefs.count, prefs.humans, 2);
   let seed = (Math.random() * 2 ** 31) >>> 0;
-  const save = () => app.setSettings({ setup: { ...prefs } });
+  /** The player whose tank the preview shows. */
+  let shown = 0;
+  const save = () => app.setSettings({ setup: { ...prefs, players: prefs.players.map((p) => ({ ...p })) } });
   const arenaIds = ['random', ...ARENA_PRESETS.map((p) => p.id)];
+  const cycle = <T>(list: readonly T[], cur: T, dir: number): T => list[(list.indexOf(cur) + dir + list.length) % list.length]!;
+  const active = () => prefs.players.slice(0, prefs.humans);
 
   // The tank preview: a canvas with the chosen model turning slowly.
   const tankCanvas = h('canvas', { class: 'tank-preview', width: '220', height: '160' });
+  const previewTitle = h('div', { class: 'preview-title' });
   const stats = h('div', { class: 'stats' });
   const mapCanvas = h('canvas', { class: 'map-preview', width: '280', height: '200' });
   const mapName = h('div', { class: 'map-name' });
 
   const renderStats = () => {
-    const m = TANKS[prefs.model];
+    const p = prefs.players[shown]!;
+    const m = TANKS[p.model];
+    previewTitle.textContent = prefs.humans > 1 ? `${p.name}: ${m.name}` : m.name;
+    previewTitle.style.color = TEAM_COLORS[p.color]!;
     stats.replaceChildren(
       h('div', { class: 'desc' }, m.desc),
       bar('Armour', m.armour / 260),
@@ -57,61 +70,131 @@ export function setupScreen(app: AppApi): Screen {
   const spin = (now: number) => {
     const ctx = tankCanvas.getContext('2d')!;
     ctx.clearRect(0, 0, tankCanvas.width, tankCanvas.height);
-    const m = TANKS[prefs.model];
+    const p = prefs.players[shown]!;
+    const m = TANKS[p.model];
     const a = now / 1600;
     ctx.save();
     ctx.translate(tankCanvas.width / 2, tankCanvas.height / 2);
     ctx.scale(2.4, 2.4);
-    drawTank(ctx, { model: m.id, radius: m.radius, color: TEAM_COLORS[prefs.color]!, angle: a, turret: a + Math.sin(now / 900) * 0.8, treadL: now / 40, treadR: now / 40, recoil: 0, weapon: m.signature, flash: 0 }, 0, 0, now / 1000);
+    drawTank(ctx, { model: m.id, radius: m.radius, color: TEAM_COLORS[p.color]!, angle: a, turret: a + Math.sin(now / 900) * 0.8, treadL: now / 40, treadR: now / 40, recoil: 0, weapon: m.signature, flash: 0 }, 0, 0, now / 1000);
     ctx.restore();
     raf = requestAnimationFrame(spin);
   };
   raf = requestAnimationFrame(spin);
 
-  const nameInput = h('input', { class: 'name-input', maxlength: '12', value: prefs.name, 'data-nav': true, 'aria-label': 'Your name' });
-  nameInput.addEventListener('input', () => {
-    prefs.name = nameInput.value.trim().slice(0, 12) || 'Player';
-    save();
-  });
-  nameInput.addEventListener('keydown', (e) => {
-    if (e.key === 'Enter' || e.key === 'Escape' || e.key === 'ArrowDown' || e.key === 'ArrowUp') {
-      nameInput.blur();
-      const next = (e.key === 'ArrowUp' ? nameInput.parentElement?.previousElementSibling : nameInput.parentElement?.nextElementSibling) as HTMLElement | null;
-      next?.focus();
-      e.preventDefault();
+  const show = (i: number) => {
+    shown = i;
+    renderStats();
+  };
+
+  /** The rows of one player: name, tank, colour and (with others playing) controls. */
+  const playerBlock = (i: number): HTMLElement => {
+    const p = prefs.players[i]!;
+    const others = () => active().filter((_, k) => k !== i);
+    const nameInput = h('input', { class: 'name-input', maxlength: '12', value: p.name, 'data-nav': true, 'aria-label': `Name of player ${i + 1}` });
+    nameInput.addEventListener('input', () => {
+      p.name = nameInput.value.trim().slice(0, 12) || `Player ${i + 1}`;
+      save();
+      if (shown === i) renderStats();
+    });
+    nameInput.addEventListener('focus', () => show(i));
+    nameInput.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter' || e.key === 'Escape' || e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+        nameInput.blur();
+        const next = (e.key === 'ArrowUp' ? nameInput.parentElement?.previousElementSibling : nameInput.parentElement?.nextElementSibling) as HTMLElement | null;
+        next?.focus();
+        e.preventDefault();
+      }
+    });
+    const model = optionRow(
+      'Tank',
+      (d) => {
+        p.model = cycle(TANK_ORDER, p.model, d);
+        show(i);
+        save();
+        app.sfx('move');
+      },
+      (cell) => cell.append(TANKS[p.model].name),
+    );
+    const color = optionRow(
+      'Colour',
+      (d) => {
+        // Two players never share a colour.
+        do p.color = (p.color + d + TEAM_COLORS.length) % TEAM_COLORS.length;
+        while (others().some((o) => o.color === p.color));
+        show(i);
+        save();
+        app.sfx('move');
+      },
+      (cell) => cell.append(h('span', { class: 'swatch', style: `background:${TEAM_COLORS[p.color]}` }), TEAM_NAMES[p.color]!),
+    );
+    const controls = optionRow(
+      'Controls',
+      (d) => {
+        // Nor the same keys or pad.
+        do p.controls = cycle(SCHEMES, p.controls, d);
+        while (others().some((o) => o.controls === p.controls));
+        save();
+        app.sfx('move');
+      },
+      (cell) => cell.append(controlsLabel(p.controls)),
+    );
+    for (const r of [model.row, color.row, controls.row]) r.addEventListener('focus', () => show(i));
+    const solo = prefs.humans === 1;
+    return h(
+      'div',
+      { class: 'player-block' },
+      solo ? null : h('h3', { style: `color:${TEAM_COLORS[p.color]}` }, `PLAYER ${i + 1}`),
+      h('div', { class: 'opt-row' }, h('div', { class: 'opt-label' }, 'Name'), nameInput),
+      model.row,
+      color.row,
+      solo ? h('div', { class: 'hint' }, 'Keys, mouse or any game pad. The turret aims by itself unless you aim it.') : controls.row,
+    );
+  };
+
+  const playersBox = h('div', { class: 'players' });
+  const renderPlayers = () => {
+    // Players who join take a colour and controls nobody else has.
+    const used = new Set<number>();
+    const usedControls = new Set<Scheme>();
+    for (const p of active()) {
+      while (used.has(p.color)) p.color = (p.color + 1) % TEAM_COLORS.length;
+      used.add(p.color);
+      while (usedControls.has(p.controls)) p.controls = cycle(SCHEMES, p.controls, 1);
+      usedControls.add(p.controls);
     }
-  });
+    clear(playersBox);
+    for (let i = 0; i < prefs.humans; i++) playersBox.append(playerBlock(i));
+    if (shown >= prefs.humans) shown = 0;
+    renderStats();
+  };
 
-  const cycle = <T>(list: readonly T[], cur: T, dir: number): T => list[(list.indexOf(cur) + dir + list.length) % list.length]!;
-
-  const model = optionRow(
-    'Tank',
+  const humansRow = optionRow(
+    'Players',
     (d) => {
-      prefs.model = cycle(TANK_ORDER, prefs.model, d);
-      renderStats();
-      save();
-      app.sfx('move');
-    },
-    (cell) => cell.append(TANKS[prefs.model].name),
-  );
-  const color = optionRow(
-    'Colour',
-    (d) => {
-      prefs.color = (prefs.color + d + TEAM_COLORS.length) % TEAM_COLORS.length;
-      save();
-      app.sfx('move');
-    },
-    (cell) => cell.append(h('span', { class: 'swatch', style: `background:${TEAM_COLORS[prefs.color]}` }), TEAM_NAMES[prefs.color]!),
-  );
-  const count = optionRow(
-    'Tanks in the arena',
-    (d) => {
-      prefs.count = Math.min(8, Math.max(2, prefs.count + d));
+      prefs.humans = Math.min(MAX_PLAYERS, Math.max(1, prefs.humans + d));
+      prefs.count = Math.max(prefs.count, prefs.humans, 2);
+      renderPlayers();
+      count.refresh();
       renderMap();
       save();
       app.sfx('move');
     },
-    (cell) => cell.append(`${prefs.count}  (you + ${prefs.count - 1} enemies)`),
+    (cell) => cell.append(prefs.humans === 1 ? '1 (you alone)' : `${prefs.humans} (split screen)`),
+  );
+  const count = optionRow(
+    'Tanks in the arena',
+    (d) => {
+      prefs.count = Math.min(8, Math.max(prefs.humans, 2, prefs.count + d));
+      renderMap();
+      save();
+      app.sfx('move');
+    },
+    (cell) => {
+      const cpu = prefs.count - prefs.humans;
+      if (prefs.humans === 1) cell.append(`${prefs.count}  (you + ${cpu} enemies)`);
+      else cell.append(`${prefs.count}  (${cpu === 0 ? 'no computer tanks' : `+ ${cpu} computer`})`);
+    },
   );
   const arena = optionRow(
     'Arena',
@@ -125,7 +208,7 @@ export function setupScreen(app: AppApi): Screen {
     (cell) => cell.append(prefs.arena === 'random' ? 'Random' : ARENA_PRESETS.find((p) => p.id === prefs.arena)!.name),
   );
   const diff = optionRow(
-    'Enemy skill',
+    'Computer skill',
     (d) => {
       prefs.difficulty = ((prefs.difficulty + d + 3) % 3) as 0 | 1 | 2;
       save();
@@ -150,20 +233,31 @@ export function setupScreen(app: AppApi): Screen {
     },
     (cell) => cell.append(app.settings().night ? 'Night' : 'Day'),
   );
+  const assist = optionRow(
+    'Turret aim assist',
+    () => {
+      app.setSettings({ aimAssist: !app.settings().aimAssist });
+      app.sfx('move');
+    },
+    (cell) => cell.append(app.settings().aimAssist ? 'ON (locks on by itself)' : 'OFF'),
+  );
 
   const start = () => {
     save();
-    app.startMatch({
-      seed,
-      arena: prefs.arena,
-      count: prefs.count,
-      player: { name: prefs.name, model: prefs.model, color: prefs.color },
-      difficulty: prefs.difficulty,
-      lives: prefs.lives,
-    });
+    app.startMatch(
+      {
+        seed,
+        arena: prefs.arena,
+        count: prefs.count,
+        players: active().map((p) => ({ name: p.name, model: p.model, color: p.color })),
+        difficulty: prefs.difficulty,
+        lives: prefs.lives,
+      },
+      active().map((p) => p.controls),
+    );
   };
 
-  renderStats();
+  renderPlayers();
   renderMap();
 
   const el = h(
@@ -173,16 +267,7 @@ export function setupScreen(app: AppApi): Screen {
     h(
       'div',
       { class: 'setup-grid' },
-      h(
-        'div',
-        { class: 'card' },
-        h('h2', null, 'Your tank'),
-        h('div', { class: 'opt-row' }, h('div', { class: 'opt-label' }, 'Name'), nameInput),
-        model.row,
-        color.row,
-        tankCanvas,
-        stats,
-      ),
+      h('div', { class: 'card' }, h('h2', null, 'Players'), humansRow.row, playersBox, previewTitle, tankCanvas, stats),
       h(
         'div',
         { class: 'card' },
@@ -197,6 +282,7 @@ export function setupScreen(app: AppApi): Screen {
         diff.row,
         lives.row,
         night.row,
+        assist.row,
       ),
     ),
     h('div', { class: 'menu row' }, button('BACK', () => app.openTitle()), button('START BATTLE', start, 'primary')),
@@ -208,6 +294,14 @@ export function setupScreen(app: AppApi): Screen {
   };
 }
 
+/** A control scheme, saying whether its pad is plugged in. */
+function controlsLabel(s: Scheme): string {
+  if (!isPadScheme(s)) return schemeLabel(s);
+  const pads = typeof navigator.getGamepads === 'function' ? navigator.getGamepads() : [];
+  return `${schemeLabel(s)} ${pads[padIndex(s)] ? '(ready)' : '(plug it in)'}`;
+}
+
 function bar(label: string, f: number): HTMLElement {
   return h('div', { class: 'stat' }, h('span', null, label), h('div', { class: 'stat-bar' }, h('i', { style: `width:${Math.round(Math.min(1, f) * 100)}%` })));
 }
+

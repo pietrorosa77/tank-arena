@@ -1,5 +1,6 @@
 import type { AudioEngine, Sfx } from '../core/audio';
 import { clamp, damp } from '../core/math';
+import type { TouchControls } from '../core/touch';
 import { LIQUID, TILE } from '../game/arena';
 import { PICKUP_INFO, WEAPONS, type WeaponId } from '../game/data';
 import type { Match, MatchEvent, Pickup } from '../game/match';
@@ -7,7 +8,8 @@ import type { Tank } from '../game/tank';
 import { ArenaCanvas } from './arenaArt';
 import { healthColor, rgba, shade } from './color';
 import { Effects } from './effects';
-import { drawHud } from './hud';
+import { drawPlayerHud, drawSharedHud } from './hud';
+import { splitLayout, viewScale, type Rect } from './layout';
 import { NightLayer } from './night';
 import { drawFlag, drawTank } from './tankArt';
 
@@ -17,78 +19,106 @@ export interface Message {
   t: number;
 }
 
-/** What the HUD needs to know about the person playing that the match does not. */
+/** What the HUD of one view needs to know about its player that the match does not. */
 export interface AimInfo {
-  /** Screen position of the mouse when it is being used to aim, else null. */
+  /** Screen position of the mouse (relative to the whole canvas) when it is being used to aim, else null. */
   mouse: { x: number; y: number } | null;
-  touch: import('../core/touch').TouchControls | null;
+  touch: TouchControls | null;
 }
 
-/** Draws a match and turns what happens in it into effects, sounds and messages. */
+type WorldRect = { x0: number; y0: number; x1: number; y1: number };
+
+/** One player's camera: where it looks, its part of the screen, and its own messages. */
+export class Cam {
+  x = 0;
+  y = 0;
+  zoom = 1;
+  /** The tank followed: the player's own, or someone else's while the player is out (or any, in the attract mode). */
+  focus: number;
+  focusT = 0;
+  /** Where this view is on the canvas, as drawn last. */
+  rect: Rect = { x: 0, y: 0, w: 1, h: 1 };
+  shakeX = 0;
+  shakeY = 0;
+  readonly messages: Message[] = [];
+  /** The enemy the aim assist has locked on to, or -1 (set by the app every frame). */
+  lock = -1;
+
+  constructor(
+    /** The player's tank, or -1 for the attract mode. */
+    readonly player: number,
+  ) {
+    this.focus = Math.max(0, player);
+  }
+
+  say(text: string, color = '#fff'): void {
+    if (this.messages[0]?.text === text) return;
+    this.messages.unshift({ text, color, t: 3.5 });
+    if (this.messages.length > 4) this.messages.pop();
+  }
+
+  /** A point of the whole canvas into the world, as this view sees it. */
+  screenToWorld(sx: number, sy: number): { x: number; y: number } {
+    return { x: (sx - this.rect.x - this.rect.w / 2) / this.zoom + this.x, y: (sy - this.rect.y - this.rect.h / 2) / this.zoom + this.y };
+  }
+
+  /** A point of the world into this view (relative to its own corner). */
+  worldToView(x: number, y: number): { x: number; y: number } {
+    return { x: (x - this.x) * this.zoom + this.rect.w / 2 + this.shakeX, y: (y - this.y) * this.zoom + this.rect.h / 2 + this.shakeY };
+  }
+}
+
+/** Draws a match, one view per player (split screen), and turns what happens in it into effects, sounds and messages. */
 export class MatchView {
   readonly ground: ArenaCanvas;
   readonly fx = new Effects();
-  readonly messages: Message[] = [];
-  camX: number;
-  camY: number;
-  zoom = 1;
+  readonly cams: Cam[];
   time = 0;
-  /** The tank the camera follows (the human's, or any in the attract mode). */
-  focus: number;
-  private focusT = 0;
   private trackDist = new Map<number, number>();
   private smokeT = 0;
-  /** Screen size of the last frame, for the mouse. */
-  private vw = 1;
-  private vh = 1;
-  /** How far the picture is shaken off centre in this frame (px). */
-  shakeX = 0;
-  shakeY = 0;
   shakeOn = true;
   /** Battle in the dark: only how it looks changes, so it can be switched in the middle of one. */
   night = false;
   private nightLayer: NightLayer | null = null;
-  /** Called with how hard something hit the player (for the game pad's rumble). */
-  onImpact: ((amount: number) => void) | null = null;
+  /** Called with a player's tank and how hard something hit it (for the game pad's rumble). */
+  onImpact: ((tank: number, amount: number) => void) | null = null;
 
   constructor(
     readonly match: Match,
     private audio: AudioEngine | null,
   ) {
     this.ground = new ArenaCanvas(match.arena);
-    this.focus = match.human >= 0 ? match.human : 0;
-    const t = match.tanks[this.focus]!;
-    this.camX = t.x;
-    this.camY = t.y;
+    this.cams = match.humans.length ? match.humans.map((id) => new Cam(id)) : [new Cam(-1)];
+    for (const c of this.cams) {
+      const t = match.tanks[c.focus]!;
+      c.x = t.x;
+      c.y = t.y;
+    }
   }
 
+  /** The first player's tank, or null in the attract mode. */
   get human(): Tank | null {
-    return this.match.human >= 0 ? this.match.tanks[this.match.human]! : null;
+    const id = this.match.humans[0];
+    return id === undefined ? null : this.match.tanks[id]!;
   }
 
-  screenToWorld(sx: number, sy: number): { x: number; y: number } {
-    return { x: (sx - this.vw / 2) / this.zoom + this.camX, y: (sy - this.vh / 2) / this.zoom + this.camY };
-  }
-
-  worldToScreen(x: number, y: number): { x: number; y: number } {
-    return { x: (x - this.camX) * this.zoom + this.vw / 2, y: (y - this.camY) * this.zoom + this.vh / 2 };
-  }
-
+  /** Says something to every player (or the attract view). */
   say(text: string, color = '#fff'): void {
-    this.messages.unshift({ text, color, t: 3.5 });
-    if (this.messages.length > 4) this.messages.pop();
+    for (const c of this.cams) c.say(text, color);
   }
 
-  /** Called once per frame after the simulation steps: reads the events, moves the camera, ages the effects. */
-  update(dt: number, lookAhead: { x: number; y: number } | null): void {
+  /** Called once per frame after the simulation steps: reads the events, moves the cameras, ages the effects. */
+  update(dt: number, looks: ({ x: number; y: number } | null)[] = []): void {
     this.time += dt;
     for (const e of this.match.drainEvents()) this.onEvent(e);
     this.ground.refresh();
     this.fx.update(dt);
-    for (const m of this.messages) m.t -= dt;
-    while (this.messages.length && this.messages[this.messages.length - 1]!.t <= 0) this.messages.pop();
+    for (const c of this.cams) {
+      for (const m of c.messages) m.t -= dt;
+      while (c.messages.length && c.messages[c.messages.length - 1]!.t <= 0) c.messages.pop();
+    }
 
-    // Track prints, exhaust and the smoke of damaged tanks.
+    // Track prints, exhaust, the smoke and sparks of damaged tanks.
     this.smokeT -= dt;
     const puff = this.smokeT <= 0;
     if (puff) this.smokeT = 0.08;
@@ -102,6 +132,7 @@ export class MatchView {
       if (puff) {
         const f = t.armour / t.maxArmour;
         if (f < 0.45) this.fx.smoke(t.x + (Math.random() - 0.5) * 10, t.y + (Math.random() - 0.5) * 10, 6, f < 0.2 ? '#222' : '#666');
+        if (f < 0.25 && Math.random() < 0.3) this.fx.sparks(t.x + (Math.random() - 0.5) * t.radius, t.y + (Math.random() - 0.5) * t.radius, '#ffcf6b', 2, 120);
         if (t.burnT > 0) this.fx.fire(t.x + (Math.random() - 0.5) * t.radius, t.y + (Math.random() - 0.5) * t.radius, 0, -30);
         if (t.frozenT > 0) this.fx.trail(t.x + (Math.random() - 0.5) * 20, t.y + (Math.random() - 0.5) * 20, '#bfefff');
       }
@@ -112,69 +143,85 @@ export class MatchView {
       if (p.weapon === 'flamer') this.fx.fire(p.x, p.y, p.vx * 0.1, p.vy * 0.1);
     }
 
-    // The camera.
-    this.focusT -= dt;
-    if (this.match.human < 0) {
-      // Attract mode: follow a tank, switch now and then.
-      const cur = this.match.tanks[this.focus];
-      if (!cur?.alive || this.focusT <= 0) {
-        const alive = this.match.tanks.filter((t) => t.alive);
-        if (alive.length) this.focus = alive[Math.floor(Math.random() * alive.length)]!.id;
-        this.focusT = 12;
-      }
-    }
-    const f = this.match.tanks[this.focus]!;
-    let tx = f.alive ? f.x : this.match.baseOf(f.id).x;
-    let ty = f.alive ? f.y : this.match.baseOf(f.id).y;
-    if (lookAhead && f.alive) {
-      tx += lookAhead.x * 0.22;
-      ty += lookAhead.y * 0.22;
-    }
-    this.camX = damp(this.camX, tx, 6, dt);
-    this.camY = damp(this.camY, ty, 6, dt);
     const s = this.shakeOn ? this.fx.shake : 0;
-    this.shakeX = (Math.random() - 0.5) * s;
-    this.shakeY = (Math.random() - 0.5) * s;
+    this.cams.forEach((c, i) => {
+      c.focusT -= dt;
+      const own = c.player >= 0 ? this.match.tanks[c.player]! : null;
+      if (own && !own.out) c.focus = own.id;
+      else {
+        // The attract mode, or a player who is out: watch a tank still fighting, and switch now and then.
+        const cur = this.match.tanks[c.focus];
+        if (!cur?.alive || c.focusT <= 0) {
+          const alive = this.match.tanks.filter((t) => t.alive);
+          if (alive.length) c.focus = alive[Math.floor(Math.random() * alive.length)]!.id;
+          c.focusT = 12;
+        }
+      }
+      const f = this.match.tanks[c.focus]!;
+      let tx = f.alive ? f.x : this.match.baseOf(f.id).x;
+      let ty = f.alive ? f.y : this.match.baseOf(f.id).y;
+      const look = looks[i];
+      if (look && f.alive && f.id === c.player) {
+        tx += look.x * 0.22;
+        ty += look.y * 0.22;
+      }
+      c.x = damp(c.x, tx, 6, dt);
+      c.y = damp(c.y, ty, 6, dt);
+      c.shakeX = (Math.random() - 0.5) * s;
+      c.shakeY = (Math.random() - 0.5) * s;
+    });
   }
 
   private sound(kind: Sfx, x: number, y: number): void {
     if (!this.audio) return;
-    const d = Math.hypot(x - this.camX, y - this.camY);
+    let d = Infinity;
+    for (const c of this.cams) d = Math.min(d, Math.hypot(x - c.x, y - c.y));
     const vol = clamp(1 - d / 1200, 0, 1);
-    this.audio.play(kind, this.match.human < 0 ? vol * 0.4 : vol);
+    this.audio.play(kind, this.match.humans.length ? vol : vol * 0.4);
   }
 
-  private name(id: number): string {
+  /** How a tank is called on the screen of player `me`. */
+  private name(id: number, me: number): string {
     if (id < 0) return 'the arena';
-    const t = this.match.tanks[id]!;
-    return t.human ? 'You' : t.name;
+    return id === me ? 'You' : this.match.tanks[id]!.name;
+  }
+
+  private impact(tank: number, amount: number): void {
+    if (this.match.tanks[tank]?.human) this.onImpact?.(tank, amount);
   }
 
   private onEvent(e: MatchEvent): void {
     const m = this.match;
-    const me = m.human;
+    const humans = m.humans;
+    // What everybody sees and hears once.
     switch (e.type) {
       case 'shot': {
         const w = WEAPONS[e.weapon];
         if (e.weapon !== 'flamer' && e.weapon !== 'mines' && e.weapon !== 'tesla') this.fx.muzzle(e.x, e.y, e.angle, w.color, e.weapon === 'minigun' ? 0.6 : 1);
         if (e.weapon !== 'mines') this.sound(e.weapon, e.x, e.y);
-        if (e.tank === this.focus && (e.weapon === 'cannon' || e.weapon === 'railgun' || e.weapon === 'mortar')) this.fx.shake = Math.min(14, this.fx.shake + 1.5);
-        if (e.tank === me && (e.weapon === 'cannon' || e.weapon === 'railgun' || e.weapon === 'mortar' || e.weapon === 'rockets')) this.onImpact?.(1.2);
+        const heavy = e.weapon === 'cannon' || e.weapon === 'railgun' || e.weapon === 'mortar';
+        if (heavy && this.cams.some((c) => c.focus === e.tank)) this.fx.shake = Math.min(14, this.fx.shake + 1.5);
+        if (heavy || e.weapon === 'rockets') this.impact(e.tank, 1.2);
         break;
       }
       case 'hit':
         this.fx.sparks(e.x, e.y, WEAPONS[e.weapon].color, e.weapon === 'minigun' ? 2 : 6, 200);
-        if (e.target >= 0) this.sound('hit', e.x, e.y);
-        if (e.target === me) this.onImpact?.(e.dmg / 3);
-        if (e.target >= 0 && e.dmg >= 1 && (e.target === me || m.tanks[e.target]!.lastHitBy === me)) this.fx.text(e.x, e.y - 10, `-${Math.round(e.dmg)}`, e.target === me ? '#ff7070' : '#ffe38a');
+        if (e.target >= 0) {
+          this.sound('hit', e.x, e.y);
+          this.impact(e.target, e.dmg / 3);
+          const t = m.tanks[e.target]!;
+          if (e.dmg >= 1 && (t.human || humans.includes(t.lastHitBy))) this.fx.text(e.x, e.y - 10, `-${Math.round(e.dmg)}`, t.human ? '#ff7070' : '#ffe38a');
+        }
         break;
       case 'explosion':
         this.fx.explosion(e.x, e.y, e.radius, e.color);
         this.ground.scorch(e.x, e.y, e.radius * 0.8);
         this.sound(e.radius >= 60 ? 'bigExplosion' : 'explosion', e.x, e.y);
-        if (me >= 0 && m.tanks[me]!.alive) {
-          const d = Math.hypot(m.tanks[me]!.x - e.x, m.tanks[me]!.y - e.y);
-          this.onImpact?.((e.radius / 6) * Math.max(0, 1 - d / (e.radius * 3)));
+        for (const id of humans) {
+          const t = m.tanks[id]!;
+          if (!t.alive) continue;
+          const d = Math.hypot(t.x - e.x, t.y - e.y);
+          this.impact(id, (e.radius / 6) * Math.max(0, 1 - d / (e.radius * 3)));
         }
         break;
       case 'beam':
@@ -195,105 +242,130 @@ export class MatchView {
         const t = m.tanks[e.tank]!;
         this.fx.debris(e.x, e.y, shade(t.color, -0.3), 16);
         this.fx.debris(e.x, e.y, '#333', 10);
-        if (e.tank === me) {
-          this.say(e.by >= 0 && e.by !== me ? `Destroyed by ${this.name(e.by)}!` : 'Your tank was destroyed!', '#ff6b6b');
-          this.onImpact?.(12);
-        }
-        else if (e.by === me) this.say(`You destroyed ${t.name}!`, '#ffd23f');
+        this.impact(e.tank, 12);
         break;
       }
-      case 'respawn':
-        if (e.tank === me) this.say('Back in action!', '#5dff9a');
+      case 'flag':
+        if (e.action === 'stolen' && humans.includes(e.tank)) this.audio?.play('flagStolen');
+        else if (e.action === 'stolen' && humans.includes(e.team)) this.audio?.play('flagLost');
+        else if (e.action === 'returned' && humans.includes(e.team)) this.audio?.play('flagReturned');
+        else if (e.action === 'captured' && humans.includes(e.tank)) this.audio?.play('flagCaptured');
         break;
-      case 'eliminated': {
+      case 'pickup': {
         const t = m.tanks[e.tank]!;
-        if (e.tank === me) break;
-        const why = e.reason === 'flag' ? 'lost the flag' : 'destroyed';
-        this.say(`${t.name} is out (${why})`, t.color);
-        break;
-      }
-      case 'flag': {
-        const owner = m.tanks[e.team]!;
-        const who = this.name(e.tank);
-        const ownerName = e.team === me ? 'your' : `${owner.name}'s`;
-        switch (e.action) {
-          case 'stolen':
-            if (e.tank === me) {
-              this.say(`You have ${owner.name}'s flag! Bring it home!`, '#ffd23f');
-              this.audio?.play('flagStolen');
-            } else if (e.team === me) {
-              this.say(`${who} stole your flag!`, '#ff6b6b');
-              this.audio?.play('flagLost');
-            } else this.say(`${who} stole ${ownerName} flag`, '#c8cede');
-            break;
-          case 'dropped':
-            this.say(`${ownerName[0]!.toUpperCase()}${ownerName.slice(1)} flag was dropped`, e.team === me ? '#ffb36b' : '#c8cede');
-            break;
-          case 'returned':
-            if (e.team === me) {
-              this.say('Your flag is back home', '#5dff9a');
-              this.audio?.play('flagReturned');
-            } else this.say(`${owner.name}'s flag is back home`, '#c8cede');
-            break;
-          case 'captured':
-            if (e.tank === me) {
-              this.say(`Flag captured! ${owner.name} is out!`, '#ffd23f');
-              this.audio?.play('flagCaptured');
-            } else if (e.team === me) this.say(`${who} captured your flag!`, '#ff6b6b');
-            else this.say(`${who} captured ${ownerName} flag`, '#c8cede');
-            break;
-        }
-        break;
-      }
-      case 'pickup':
-        if (e.tank === me) {
+        if (t.human) {
           const label = e.kind === 'weapon' ? `+ ${WEAPONS[e.weapon!].name}` : `+ ${PICKUP_INFO[e.kind].name}`;
           this.fx.text(e.x, e.y - 12, label, PICKUP_INFO[e.kind].color);
           this.audio?.play('pickup');
         } else this.sound('pickup', e.x, e.y);
         break;
-      case 'over':
+      }
+    }
+    // What each player is told, from their own side.
+    for (const c of this.cams) this.tell(c, e);
+  }
+
+  private tell(c: Cam, e: MatchEvent): void {
+    const m = this.match;
+    const me = c.player;
+    switch (e.type) {
+      case 'destroyed': {
+        const t = m.tanks[e.tank]!;
+        if (e.tank === me) c.say(e.by >= 0 && e.by !== me ? `Destroyed by ${this.name(e.by, me)}!` : 'Your tank was destroyed!', '#ff6b6b');
+        else if (e.by === me) c.say(`You destroyed ${t.name}!`, '#ffd23f');
         break;
+      }
+      case 'respawn':
+        if (e.tank === me) c.say('Back in action!', '#5dff9a');
+        break;
+      case 'eliminated': {
+        const t = m.tanks[e.tank]!;
+        if (e.tank === me) c.say(e.reason === 'flag' ? 'Your flag was captured: you are out!' : 'You are out of the battle!', '#ff6b6b');
+        else c.say(`${t.name} is out (${e.reason === 'flag' ? 'lost the flag' : 'destroyed'})`, t.color);
+        break;
+      }
+      case 'flag': {
+        const owner = m.tanks[e.team]!;
+        const who = this.name(e.tank, me);
+        const ownerName = e.team === me ? 'your' : `${owner.name}'s`;
+        switch (e.action) {
+          case 'stolen':
+            if (e.tank === me) c.say(`You have ${owner.name}'s flag! Bring it home!`, '#ffd23f');
+            else if (e.team === me) c.say(`${who} stole your flag!`, '#ff6b6b');
+            else c.say(`${who} stole ${ownerName} flag`, '#c8cede');
+            break;
+          case 'dropped':
+            c.say(`${ownerName[0]!.toUpperCase()}${ownerName.slice(1)} flag was dropped`, e.team === me ? '#ffb36b' : '#c8cede');
+            break;
+          case 'returned':
+            c.say(e.team === me ? 'Your flag is back home' : `${owner.name}'s flag is back home`, e.team === me ? '#5dff9a' : '#c8cede');
+            break;
+          case 'captured':
+            if (e.tank === me) c.say(`Flag captured! ${owner.name} is out!`, '#ffd23f');
+            else if (e.team === me) c.say(`${who} captured your flag!`, '#ff6b6b');
+            else c.say(`${who} captured ${ownerName} flag`, '#c8cede');
+            break;
+        }
+        break;
+      }
     }
   }
 
   // -------------------------------------------------------------------------------------------------------------------
 
-  render(ctx: CanvasRenderingContext2D, w: number, h: number, aim: AimInfo, hud = true): void {
-    this.vw = w;
-    this.vh = h;
-    const a = this.match.arena;
-    this.zoom = clamp(Math.min(w, h) / 760, 0.45, 1.5);
-    // Keep the camera inside the arena (or centre a small arena).
-    const halfW = w / 2 / this.zoom;
-    const halfH = h / 2 / this.zoom;
-    this.camX = a.w <= halfW * 2 ? a.w / 2 : clamp(this.camX, halfW, a.w - halfW);
-    this.camY = a.h <= halfH * 2 ? a.h / 2 : clamp(this.camY, halfH, a.h - halfH);
-
+  /** Draws every view (one per player, split screen) and the HUD. `aims` has what each view's player aims with. */
+  render(ctx: CanvasRenderingContext2D, W: number, H: number, aims: AimInfo[], hud = true): void {
+    const layout = splitLayout(this.cams.length, W, H);
     ctx.fillStyle = '#07080c';
-    ctx.fillRect(0, 0, w, h);
-    const view = { x0: this.camX - halfW - 40, y0: this.camY - halfH - 40, x1: this.camX + halfW + 40, y1: this.camY + halfH + 40 };
+    ctx.fillRect(0, 0, W, H);
+    this.cams.forEach((c, i) => {
+      const r = layout.views[i]!;
+      c.rect = r;
+      const aim = aims[i] ?? { mouse: null, touch: null };
+      ctx.save();
+      ctx.translate(r.x, r.y);
+      ctx.beginPath();
+      ctx.rect(0, 0, r.w, r.h);
+      ctx.clip();
+      this.renderCam(ctx, c, r.w, r.h, aim);
+      if (hud) drawPlayerHud(ctx, this, c, r.w, r.h, aim, this.cams.length);
+      ctx.restore();
+    });
+    if (layout.spare) {
+      ctx.fillStyle = '#0a0d16';
+      ctx.fillRect(layout.spare.x, layout.spare.y, layout.spare.w, layout.spare.h);
+    }
+    if (hud) drawSharedHud(ctx, this, W, H, layout, this.cams.length === 1 && !!aims[0]?.touch?.active);
+  }
+
+  private renderCam(ctx: CanvasRenderingContext2D, c: Cam, w: number, h: number, aim: AimInfo): void {
+    const a = this.match.arena;
+    c.zoom = clamp(viewScale(w, h, this.cams.length) * 0.95, 0.4, 1.5);
+    // Keep the camera inside the arena (or centre a small arena).
+    const halfW = w / 2 / c.zoom;
+    const halfH = h / 2 / c.zoom;
+    c.x = a.w <= halfW * 2 ? a.w / 2 : clamp(c.x, halfW, a.w - halfW);
+    c.y = a.h <= halfH * 2 ? a.h / 2 : clamp(c.y, halfH, a.h - halfH);
+    const view = { x0: c.x - halfW - 40, y0: c.y - halfH - 40, x1: c.x + halfW + 40, y1: c.y + halfH + 40 };
     const toWorld = () => {
       ctx.save();
-      ctx.translate(w / 2 + this.shakeX, h / 2 + this.shakeY);
-      ctx.scale(this.zoom, this.zoom);
-      ctx.translate(-this.camX, -this.camY);
+      ctx.translate(w / 2 + c.shakeX, h / 2 + c.shakeY);
+      ctx.scale(c.zoom, c.zoom);
+      ctx.translate(-c.x, -c.y);
     };
     toWorld();
-    this.drawWorld(ctx, view);
+    this.drawWorld(ctx, view, c);
     ctx.restore();
     if (this.night) {
       this.nightLayer ??= new NightLayer(this.match.arena);
-      this.nightLayer.draw(ctx, this, w, h);
+      this.nightLayer.draw(ctx, this, c, w, h);
     }
     toWorld();
-    this.drawOverlay(ctx, view, aim);
+    this.drawOverlay(ctx, view, c, aim);
     ctx.restore();
-
-    if (hud) drawHud(ctx, this, w, h, aim);
   }
 
-  private drawWorld(ctx: CanvasRenderingContext2D, v: { x0: number; y0: number; x1: number; y1: number }): void {
+  private drawWorld(ctx: CanvasRenderingContext2D, v: WorldRect, cam: Cam): void {
     const m = this.match;
     const a = m.arena;
     const sx = clamp(Math.floor(v.x0), 0, a.w);
@@ -304,7 +376,7 @@ export class MatchView {
 
     this.drawLiquidShimmer(ctx, v);
     this.drawBases(ctx);
-    this.drawMines(ctx);
+    this.drawMines(ctx, cam.player);
     for (const p of m.pickups) if (inView(p, v)) this.drawPickup(ctx, p);
     this.fx.drawUnder(ctx);
 
@@ -325,7 +397,7 @@ export class MatchView {
         ctx.arc(t.x - Math.cos(t.angle) * t.radius, t.y - Math.sin(t.angle) * t.radius, t.radius * 0.7, 0, Math.PI * 2);
         ctx.fill();
       }
-      drawTank(ctx, { model: t.model.id, radius: t.radius, color: t.frozenT > 0 ? mixIce(t.color) : t.color, angle: t.angle, turret: t.turret, treadL: t.treadL, treadR: t.treadR, recoil: t.recoil, weapon: t.weapon, flash: clamp(1 - t.hitT * 8, 0, 1) }, t.x, t.y, this.time);
+      drawTank(ctx, { model: t.model.id, radius: t.radius, color: t.frozenT > 0 ? mixIce(t.color) : t.color, angle: t.angle, turret: t.turret, treadL: t.treadL, treadR: t.treadR, recoil: t.recoil, weapon: t.weapon, flash: clamp(1 - t.hitT * 8, 0, 1), damage: 1 - t.armour / t.maxArmour, seed: t.id * 17 + 3 }, t.x, t.y, this.time);
     }
 
     // Flags on the ground, then those being carried.
@@ -352,13 +424,30 @@ export class MatchView {
   }
 
   /** What stays readable at night, over the dark: energy bars, names and the player's aim. */
-  private drawOverlay(ctx: CanvasRenderingContext2D, v: { x0: number; y0: number; x1: number; y1: number }, aim: AimInfo): void {
+  private drawOverlay(ctx: CanvasRenderingContext2D, v: WorldRect, cam: Cam, aim: AimInfo): void {
     const m = this.match;
     // Energy bars and names over the tanks.
     for (const t of m.tanks) if (t.alive && inView(t, v)) this.drawTankLabel(ctx, t);
 
+    const me = cam.player >= 0 ? m.tanks[cam.player]! : null;
+    // The aim assist's lock: brackets turning around the target.
+    const locked = cam.lock >= 0 ? m.tanks[cam.lock] : undefined;
+    if (me?.alive && locked?.alive) {
+      const r = locked.radius + 12;
+      ctx.save();
+      ctx.translate(locked.x, locked.y);
+      ctx.rotate(this.time * 1.5);
+      ctx.strokeStyle = rgba(me.color, 0.9);
+      ctx.lineWidth = 2.5 / Math.max(0.6, cam.zoom);
+      for (let k = 0; k < 4; k++) {
+        ctx.rotate(Math.PI / 2);
+        ctx.beginPath();
+        ctx.arc(0, 0, r, -0.35, 0.35);
+        ctx.stroke();
+      }
+      ctx.restore();
+    }
     // The player's aim: the landing spot of the mortar.
-    const me = this.human;
     if (me?.alive && me.weapon === 'mortar') {
       const dist = clamp(me.control.aimDist, 90, WEAPONS.mortar.range);
       const lx = me.x + Math.cos(me.turret) * dist;
@@ -372,24 +461,25 @@ export class MatchView {
       ctx.setLineDash([]);
     }
     if (aim.mouse && me?.alive) {
-      const p = this.screenToWorld(aim.mouse.x, aim.mouse.y);
+      const p = cam.screenToWorld(aim.mouse.x, aim.mouse.y);
+      const z = cam.zoom;
       ctx.strokeStyle = 'rgba(255,255,255,0.85)';
-      ctx.lineWidth = 2 / this.zoom;
+      ctx.lineWidth = 2 / z;
       ctx.beginPath();
-      ctx.arc(p.x, p.y, 10 / this.zoom, 0, Math.PI * 2);
-      ctx.moveTo(p.x - 16 / this.zoom, p.y);
-      ctx.lineTo(p.x - 5 / this.zoom, p.y);
-      ctx.moveTo(p.x + 5 / this.zoom, p.y);
-      ctx.lineTo(p.x + 16 / this.zoom, p.y);
-      ctx.moveTo(p.x, p.y - 16 / this.zoom);
-      ctx.lineTo(p.x, p.y - 5 / this.zoom);
-      ctx.moveTo(p.x, p.y + 5 / this.zoom);
-      ctx.lineTo(p.x, p.y + 16 / this.zoom);
+      ctx.arc(p.x, p.y, 10 / z, 0, Math.PI * 2);
+      ctx.moveTo(p.x - 16 / z, p.y);
+      ctx.lineTo(p.x - 5 / z, p.y);
+      ctx.moveTo(p.x + 5 / z, p.y);
+      ctx.lineTo(p.x + 16 / z, p.y);
+      ctx.moveTo(p.x, p.y - 16 / z);
+      ctx.lineTo(p.x, p.y - 5 / z);
+      ctx.moveTo(p.x, p.y + 5 / z);
+      ctx.lineTo(p.x, p.y + 16 / z);
       ctx.stroke();
     }
   }
 
-  private drawLiquidShimmer(ctx: CanvasRenderingContext2D, v: { x0: number; y0: number; x1: number; y1: number }): void {
+  private drawLiquidShimmer(ctx: CanvasRenderingContext2D, v: WorldRect): void {
     const a = this.match.arena;
     const lava = a.theme === 'lava';
     ctx.strokeStyle = lava ? 'rgba(255,220,120,0.35)' : 'rgba(255,255,255,0.22)';
@@ -462,8 +552,7 @@ export class MatchView {
     }
   }
 
-  private drawMines(ctx: CanvasRenderingContext2D): void {
-    const me = this.match.human;
+  private drawMines(ctx: CanvasRenderingContext2D, me: number): void {
     for (const mine of this.match.mines) {
       const owner = this.match.tanks[mine.owner]!;
       // Your own mines are clear to see; the enemy's are hard to spot once armed.

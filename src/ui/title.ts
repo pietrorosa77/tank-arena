@@ -11,7 +11,8 @@ export function titleScreen(app: AppApi): Screen {
     h(
       'div',
       { class: 'menu' },
-      button('PLAY', () => app.openSetup(), 'primary'),
+      button('PLAY', () => app.openSetup(1), 'primary'),
+      button('MULTIPLAYER', () => app.openSetup(Math.max(2, app.settings().setup.humans))),
       last ? button('QUICK REMATCH', () => app.startMatch({ ...last, seed: (Math.random() * 2 ** 31) >>> 0 })) : null,
       button('HOW TO PLAY', () => app.openHelp()),
       button('SETTINGS', () => app.openSettings()),

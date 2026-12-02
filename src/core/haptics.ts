@@ -31,32 +31,33 @@ export function pulseFor(impact: number): Pulse | null {
   return { strong: 0.25 + 0.75 * t, weak: 0.15 + 0.5 * t, ms: Math.round(70 + 330 * t) };
 }
 
-/** Makes a pad rumble. Without a pad, or with one that cannot vibrate, nothing happens and nothing breaks. */
+/** Makes the pads rumble, each on its own. Without a pad, or with one that cannot vibrate, nothing happens and nothing breaks. */
 export class Haptics {
-  private until = 0;
-  private strength = 0;
+  /** The effect each pad is playing: when it ends and how strong it is. */
+  private playing = new Map<number, { until: number; strength: number }>();
 
   constructor(
-    private pad: () => RumblePad | null,
+    private pad: (index: number) => RumblePad | null,
     private enabled: () => boolean,
     private now: () => number,
   ) {}
 
-  impact(amount: number): void {
+  /** Rumbles pad `index` (its browser number) the way an impact of this size feels. */
+  impact(index: number, amount: number): void {
     const pulse = pulseFor(amount);
-    if (pulse) this.pulse(pulse);
+    if (pulse) this.pulse(index, pulse);
   }
 
-  pulse(pulse: Pulse): void {
-    if (!this.enabled()) return;
-    const actuator = this.pad()?.vibrationActuator;
+  pulse(index: number, pulse: Pulse): void {
+    if (!this.enabled() || index < 0) return;
+    const actuator = this.pad(index)?.vibrationActuator;
     if (!actuator) return;
     const now = this.now();
     const strength = pulse.strong + pulse.weak;
     // A new effect replaces the one that is playing, so a light knock must not cut a heavy blow short.
-    if (now < this.until && strength <= this.strength) return;
-    this.until = now + pulse.ms;
-    this.strength = strength;
+    const busy = this.playing.get(index);
+    if (busy && now < busy.until && strength <= busy.strength) return;
+    this.playing.set(index, { until: now + pulse.ms, strength });
     try {
       const result = actuator.playEffect('dual-rumble', { startDelay: 0, duration: pulse.ms, weakMagnitude: pulse.weak, strongMagnitude: pulse.strong });
       void Promise.resolve(result).catch(() => undefined);

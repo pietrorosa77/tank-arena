@@ -95,21 +95,31 @@ export function readPad(pad: PadLike): PadState | null {
   };
 }
 
+/** A press and the pad (its browser number) it came from. */
+export interface PadEvent {
+  press: PadPress;
+  pad: number;
+}
+
 /**
- * Looks at the pads once a frame. The game plays with whichever pad was used last; `state` is what it holds, and `poll` returns
- * the presses since the last frame (the moment a button goes down, with key repeat for the menu directions).
+ * Looks at the pads once a frame. `states` holds what every pad holds; alone, the game plays with whichever pad was used last
+ * (`state`). `poll` returns the presses since the last frame (the moment a button goes down, with key repeat for the menu
+ * directions), each with its pad.
  */
 export class PadInput {
   private memory = new Map<number, { held: ReadonlySet<PadPress>; next: Map<PadPress, number> }>();
-  /** The pad in use, or null when none has been touched. */
+  /** The pad used last, or null when none has been touched. */
   state: PadState | null = null;
+  /** Every pad with the standard layout, by its browser number. */
+  readonly states = new Map<number, PadState>();
   /** When a pad was last used (ms), so the game knows whether the pad or the mouse is aiming. */
   usedAt = -1e9;
 
   constructor(private read: () => readonly (PadLike | null)[]) {}
 
-  poll(now: number): PadPress[] {
-    const presses: PadPress[] = [];
+  poll(now: number): PadEvent[] {
+    const presses: PadEvent[] = [];
+    this.states.clear();
     let pads: readonly (PadLike | null)[] = [];
     try {
       pads = this.read();
@@ -121,13 +131,14 @@ export class PadInput {
       if (!pad) continue;
       const s = readPad(pad);
       if (!s) continue;
+      this.states.set(s.index, s);
       const mem = this.memory.get(s.index) ?? { held: new Set<PadPress>(), next: new Map<PadPress, number>() };
       for (const p of s.held) {
         if (!mem.held.has(p)) {
-          presses.push(p);
+          presses.push({ press: p, pad: s.index });
           mem.next.set(p, now + REPEAT_FIRST);
         } else if (REPEATING.has(p) && now >= (mem.next.get(p) ?? Infinity)) {
-          presses.push(p);
+          presses.push({ press: p, pad: s.index });
           mem.next.set(p, now + REPEAT_NEXT);
         }
       }
@@ -144,11 +155,11 @@ export class PadInput {
     return presses;
   }
 
-  /** The pad in use, as a browser Gamepad (for vibration), or null. */
-  activePad(): PadLike | null {
-    if (!this.state) return null;
+  /** A pad as the browser has it (for vibration), or null. */
+  padAt(index: number): PadLike | null {
+    if (index < 0) return null;
     try {
-      return this.read()[this.state.index] ?? null;
+      return this.read()[index] ?? null;
     } catch {
       return null;
     }

@@ -24,6 +24,9 @@ It is built the same way as its sibling [Turbo Mayhem](https://github.com/pietro
 ## Features
 
 - **2 to 8 tanks** in the arena: you against 1 to 7 computer tanks, each with its own base and flag.
+- **Split screen for 2 to 4 people** (**MULTIPLAYER** on the title screen): human against human, with computer tanks or none at all. Each player picks a tank, a colour and their controls: one of four corners of the keyboard or a game pad. Two players split the screen in halves, three or four share a 2x2 grid (with three, the free cell holds a big minimap and the standings).
+- **Turret aim assist**: on the keyboard you only drive and fire; the turret locks on to the nearest enemy in sight by itself (brackets show the target). The mouse, a pad's right stick or the turret keys take over whenever you use them. It can be switched off.
+- **Damage you can see**: scorch marks, dents and scratches, a torn-off plate, cracks glowing with embers, blackened paint and finally flames and sparks, as the armour goes.
 - **Two ways to win a duel**: destroy a tank, or steal its flag and drive it onto your own base. The last tank standing wins.
 - **Six tank models**, each with its own shape, handling, armour and special weapon: a nimble scout, a balanced battle tank, a twin-barrel heavy, a rocket carrier, a dozer-bladed rammer and a hover tank.
 - **Ten weapons** with a turret that turns on its own, independent of the hull: cannon, minigun, homing rockets, flamethrower, ricochet shells, a mortar lobbed over walls, a chain-lightning tesla coil, mines, a piercing railgun and a freezing frost cannon.
@@ -77,12 +80,23 @@ The last tank still in the battle wins.
 | --- | --- | --- | --- |
 | Drive | **W / S** or **↑ / ↓** forwards / backwards | **Left stick**: the tank heads where you push (or the **d-pad** like the keys) | Left thumb: the tank heads where you push |
 | Turn the hull | **A / D** or **← / →** | | |
-| Aim the turret | **Mouse** (or **J / L** without one) | **Right stick** (further out lobs the mortar further) | Right thumb |
-| Fire | **Left click**, **Space** or **K** | **RT**, **LT** or **A** | Push the right thumb far out |
-| Previous / next weapon | **Q / E** or the **mouse wheel** | **LB / RB** (or **X / Y**) | **WEAPON** button |
+| Aim the turret | By itself (aim assist), or the **mouse**, or **Z / C** by hand | **Right stick** (further out lobs the mortar further); by itself when let go | Right thumb |
+| Fire | **Space**, **Enter** or **left click** | **RT**, **LT** or **A** | Push the right thumb far out |
+| Previous / next weapon | **Q / E**, **, / .** or the **mouse wheel** | **LB / RB** (or **X / Y**) | **WEAPON** button |
 | Pick a weapon | **1 … 0** | | |
 | Pause | **Esc** or **P** | **START** (again to resume) | **II** button |
 | Sound on / off | **M** | | |
+
+Alone, you can use both the WASD and the arrow keys. With several people on one keyboard, each has a corner of it:
+
+| Keys | Drive | Fire | Weapons | Turret by hand |
+| --- | --- | --- | --- | --- |
+| **WASD** | W A S D | Space | Q / E | Z / C |
+| **Arrows** | ↑ ← ↓ → | Enter or right Shift | , / . | ; / ' |
+| **IJKL** | I J K L | H | U / O | Y / N |
+| **Numpad** | 8 4 5 6 | 0 | 7 / 9 | 1 / 3 |
+
+A player can take game pad 1 to 4 instead; the setup says whether it is plugged in. **Esc** (or **START** on any pad) pauses for everybody.
 
 The menus work with the arrow keys, **Enter** and **Esc**, with a game pad (**d-pad** or **left stick**, **A** to choose, **B** to go back) and with the mouse. The game plays with whichever pad was used last. Rumble can be switched off in **SETTINGS** (it works in Chrome and Edge).
 
@@ -179,12 +193,15 @@ flowchart TB
 | `game/match.ts` | A battle: one fixed step of the simulation, weapons, flags, bonuses, the rules |
 | `game/ai.ts` | The computer driver of a tank |
 | `core/input.ts`, `core/touch.ts` | Keyboard and mouse; twin-stick touch controls |
-| `core/gamepad.ts`, `core/haptics.ts` | Game pads (standard layout): sticks, buttons, menu presses with key repeat; rumble |
+| `core/gamepad.ts`, `core/haptics.ts` | Game pads (standard layout): sticks, buttons, menu presses with key repeat, every pad at once; rumble per pad |
+| `core/controls.ts` | Who drives with what: the four key sets, the keys of a player alone, pads 1 to 4 |
+| `game/aim.ts` | The turret aim assist |
 | `core/audio.ts` | Synthesised sound effects and the music sequencer |
 | `core/storage.ts` | Settings and the last setup, in localStorage |
 | `render/arenaArt.ts` | The arena painted once into an off-screen canvas, plus scorch marks and track prints |
-| `render/tankArt.ts` | The six tank models and the flags |
-| `render/view.ts` | `MatchView`: camera, events into effects, sounds and messages, the world |
+| `render/tankArt.ts` | The six tank models, their battle damage, and the flags |
+| `render/view.ts` | `MatchView`: a camera (`Cam`) per player, events into effects, sounds and each player's messages, the world |
+| `render/layout.ts` | Where the players' views go on the screen (the same split as Turbo Mayhem) |
 | `render/hud.ts` | Armour, weapons, the roster, the minimap, messages, arrows, touch sticks |
 | `render/effects.ts` | Particles, explosions, beams, screen shake |
 | `render/night.ts` | Night mode: the dark, cut open by headlights, lamps, bases and every glow |
@@ -195,14 +212,14 @@ flowchart TB
 ```mermaid
 stateDiagram-v2
     [*] --> Title
-    Title --> Setup: PLAY
+    Title --> Setup: PLAY or MULTIPLAYER
     Title --> Battle: QUICK REMATCH
     Setup --> Battle: START BATTLE
     Setup --> Title: BACK
     Battle --> Paused: Esc or P
     Paused --> Battle: RESUME or RESTART BATTLE
     Paused --> Title: QUIT TO MENU
-    Battle --> Results: one tank left, or you are out
+    Battle --> Results: one tank left, or every player is out
     Results --> Battle: REMATCH (new arena) or SAME ARENA
     Results --> Setup: CHANGE SETUP
     Results --> Title: MAIN MENU
@@ -225,7 +242,7 @@ sequenceDiagram
 
     B->>A: frame(now)
     A->>A: PadInput.poll: pad presses (menus, pause, weapons)
-    A->>A: feedControls: keys, mouse, touch and pad into the player's TankControl
+    A->>A: feedControls: each player's keys (or pad), mouse and touch into their TankControl; aim assist
     loop fixed steps of 1/120 s
         A->>M: step()
     end
@@ -233,7 +250,7 @@ sequenceDiagram
     V->>M: drainEvents(): shots, hits, blasts, flags, bonuses, kills
     V->>V: effects, sounds, messages, track prints, camera
     A->>V: render(ctx, w, h)
-    V->>C: arena canvas, bases, mines, bonuses, tanks, flags, shots, effects, energy bars
+    V->>C: one view per player (split screen): arena canvas, bases, mines, bonuses, tanks, flags, shots, effects, energy bars
     V->>C: at night, the dark with the lights cut out of it (render/night.ts), under the energy bars
     V->>C: HUD
     A->>A: results screen 2 s after the battle is over
@@ -260,6 +277,6 @@ npm run typecheck    # tsc
 npm run build        # typecheck and build to dist/
 ```
 
-The tests cover the arena generator (every layout, 2 to 8 tanks, many seeds: bases clear, apart and reachable), the rules (flag lock and guard, capture, drop and return, lives and respawns, shields, bonuses, ammunition, weapon switching), whole battles among computer tanks on every arena, the game pad (sticks and dead zone, presses and menu repeat, the pad in use), rumble, the lamps of the night and the settings.
+The tests cover the arena generator (every layout, 2 to 8 tanks, many seeds: bases clear, apart and reachable), the rules (flag lock and guard, capture, drop and return, lives and respawns, shields, bonuses, ammunition, weapon switching), whole battles among computer tanks on every arena, the game pad (sticks and dead zone, presses and menu repeat, the pad in use), rumble, the lamps of the night, the settings, several players (no computer tanks, distinct colours, when the battle ends), the aim assist and the key sets.
 
 `.github/workflows/pages.yml` tests, builds and publishes the game to GitHub Pages on every push to `main`, like Turbo Mayhem.

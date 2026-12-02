@@ -33,10 +33,10 @@ export interface MatchSetup {
   seed: number;
   /** An arena preset id, or 'random'. */
   arena: string;
-  /** How many tanks, the player's included (2 to 8). */
+  /** How many tanks, the players' included (2 to 8). */
   count: number;
-  /** Null for a match among computer tanks only (the attract mode behind the menus, and tests). */
-  player: PlayerSetup | null;
+  /** The people playing (0 to 4), one tank each; none for a match among computer tanks only (the attract mode, and tests). */
+  players: PlayerSetup[];
   difficulty: Difficulty;
   /** Lives per tank (1 = destroyed means out). */
   lives: number;
@@ -129,8 +129,8 @@ export class Match {
   readonly pickups: Pickup[] = [];
   readonly events: MatchEvent[] = [];
   readonly rng: Rng;
-  /** Index of the human tank, or -1. */
-  readonly human: number;
+  /** The tanks driven by people, in player order (player 1 first). Empty when only the computer plays. */
+  readonly humans: number[];
   time = 0;
   over = false;
   /** The tank that won, or -1 for a draw (or while the match is on). */
@@ -144,18 +144,18 @@ export class Match {
 
   constructor(setup: MatchSetup) {
     this.setup = setup;
-    const count = clamp(Math.floor(setup.count), 2, 8);
+    const count = clamp(Math.floor(Math.max(setup.count, setup.players.length)), 2, 8);
     this.rng = new Rng(hashInts(setup.seed, 991));
     const look = resolveArena(setup.arena, setup.seed);
     this.arena = generateArena({ layout: look.layout, theme: look.theme, seed: setup.seed, count, name: look.name });
 
     const specs = makeSpecs(setup, count, this.rng);
-    // The player's base is chosen at random, so every arena can be played from every side.
+    // The players' bases are chosen at random, so every arena can be played from every side.
     const order = this.rng.shuffle([...Array(count).keys()]);
     this.tanks = specs.map((s, i) => new Tank(i, s, Math.max(1, setup.lives)));
     // Tanks keep their index; bases are shuffled by swapping arena bases.
     this.arena.bases = order.map((k) => this.arena.bases[k]!);
-    this.human = this.tanks.findIndex((t) => t.human);
+    this.humans = this.tanks.filter((t) => t.human).map((t) => t.id);
     this.flags = this.tanks.map((t) => {
       const b = this.arena.bases[t.id]!;
       return { team: t.id, state: 'home' as FlagState, x: b.x, y: b.y, carrier: -1, dropT: 0 };
@@ -832,8 +832,8 @@ export class Match {
       this.finish(left[0]?.id ?? -1);
       return;
     }
-    // With the human out, a match among the computer tanks is not worth waiting for: the results come straight away.
-    if (this.human >= 0 && this.tanks[this.human]!.out) {
+    // With every person out, a match among the computer tanks is not worth waiting for: the results come straight away.
+    if (this.humans.length > 0 && this.humans.every((id) => this.tanks[id]!.out)) {
       const best = left.reduce((a, b) => (b.armour + b.lives * 1000 > a.armour + a.lives * 1000 ? b : a));
       this.finish(best.id);
       return;
@@ -864,11 +864,13 @@ function makeSpecs(setup: MatchSetup, count: number, rng: Rng): TankSpec[] {
   const specs: TankSpec[] = [];
   const colors = [...TEAM_COLORS.keys()];
   const names = rng.shuffle([...AI_NAMES]);
-  if (setup.player) {
-    const ci = clamp(setup.player.color, 0, TEAM_COLORS.length - 1);
+  setup.players.slice(0, count).forEach((p, i) => {
+    // Two players who chose the same colour: the second gets the next one still free.
+    let ci = clamp(p.color, 0, TEAM_COLORS.length - 1);
+    while (!colors.includes(ci)) ci = (ci + 1) % TEAM_COLORS.length;
     colors.splice(colors.indexOf(ci), 1);
-    specs.push({ name: setup.player.name || 'You', model: setup.player.model, color: TEAM_COLORS[ci]!, human: true, difficulty: setup.difficulty });
-  }
+    specs.push({ name: p.name || `Player ${i + 1}`, model: p.model, color: TEAM_COLORS[ci]!, human: true, difficulty: setup.difficulty });
+  });
   while (specs.length < count) {
     const ci = colors.shift()!;
     specs.push({ name: names.pop()!, model: rng.pick(TANK_ORDER), color: TEAM_COLORS[ci]!, human: false, difficulty: setup.difficulty });

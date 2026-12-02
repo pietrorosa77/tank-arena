@@ -6,7 +6,7 @@ const setup = (over: Partial<MatchSetup> = {}): MatchSetup => ({
   seed: 1234,
   arena: 'desert-fortress',
   count: 2,
-  player: { name: 'Tester', model: 'bulldog', color: 0 },
+  players: [{ name: 'Tester', model: 'bulldog', color: 0 }],
   difficulty: 1,
   lives: 1,
   ...over,
@@ -176,7 +176,7 @@ describe('computer tanks', () => {
     let kills = 0;
     for (const [i, preset] of [...ARENA_PRESETS.map((p) => p.id), 'random'].entries()) {
       for (const count of [2, 4, 6]) {
-        const m = new Match(setup({ seed: 50 + i * 7 + count, arena: preset, count, player: null, difficulty: 2 }));
+        const m = new Match(setup({ seed: 50 + i * 7 + count, arena: preset, count, players: [], difficulty: 2 }));
         let stolen = 0;
         while (!m.over && m.time < MATCH_TIME_LIMIT + 1) {
           m.step(STEP);

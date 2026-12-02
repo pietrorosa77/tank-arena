@@ -4,7 +4,8 @@ import { FLAG_LOCK_TIME, WEAPON_ORDER, WEAPONS } from '../game/data';
 import type { Tank } from '../game/tank';
 import { drawArenaMap } from './arenaArt';
 import { healthColor, rgba } from './color';
-import type { AimInfo, MatchView } from './view';
+import type { SplitLayout } from './layout';
+import type { AimInfo, Cam, MatchView } from './view';
 
 const FONT = '"Segoe UI", system-ui, sans-serif';
 
@@ -14,50 +15,88 @@ interface MiniCache {
 }
 const minis = new WeakMap<MatchView, MiniCache>();
 
-export function drawHud(ctx: CanvasRenderingContext2D, view: MatchView, w: number, h: number, aim: AimInfo): void {
+/** The HUD of one player's view (drawn from the view's own corner): their armour, weapons, arrows, messages and banners. */
+export function drawPlayerHud(ctx: CanvasRenderingContext2D, view: MatchView, cam: Cam, w: number, h: number, aim: AimInfo, views: number): void {
   const m = view.match;
-  const me = view.human;
-  // Everything shrinks on a small screen, down to a phone held sideways.
+  const me = cam.player >= 0 ? m.tanks[cam.player]! : null;
+  // Everything shrinks on a small screen (or a small share of it), down to a phone held sideways.
   const ui = clamp(Math.min(w / 1150, h / 720), 0.55, 1);
-  const compact = w < 760;
+  const touch = !!aim.touch?.active;
 
   if (me) {
     drawPlayerPanel(ctx, me, 8, 8, ui);
-    drawWeaponBar(ctx, me, w, h, ui, !!aim.touch?.active);
-    drawArrows(ctx, view, w, h);
+    drawWeaponBar(ctx, me, w, h, ui, touch);
+    drawArrows(ctx, view, cam, w, h);
   }
-  drawRoster(ctx, view, w, ui, compact);
-  drawMinimap(ctx, view, w, h);
-  drawMessages(ctx, view, w, ui, 8 + 74 * ui + 22 * ui);
+  drawMessages(ctx, cam, w, ui, 8 + 74 * ui + 22 * ui);
+
+  if (me && !me.alive && !me.out && !m.over) {
+    banner(ctx, w, h, `Respawning in ${Math.ceil(me.respawnT)}…`, `${me.lives} ${me.lives === 1 ? 'life' : 'lives'} left`, ui);
+  } else if (me?.out && !m.over && views > 1) {
+    banner(ctx, w, h, 'OUT', `Watching ${m.tanks[cam.focus]!.name}`, ui);
+  }
+  if (touch) drawTouch(ctx, aim.touch!, w, h);
+}
+
+/** What all players share, over the whole screen: the clock, the roster and the minimap (in the free cell when there is one). */
+export function drawSharedHud(ctx: CanvasRenderingContext2D, view: MatchView, W: number, H: number, layout: SplitLayout, touch: boolean): void {
+  const m = view.match;
+  const views = layout.views.length;
+  const ui = clamp(Math.min((views > 1 ? W / 2 : W) / 1150, (views > 2 ? H / 2 : H) / 720), 0.55, 1);
+
+  // Split-screen lines.
+  if (views > 1) {
+    ctx.fillStyle = '#000';
+    for (const r of layout.views) {
+      ctx.fillRect(r.x + r.w, r.y, layout.gap, r.h);
+      ctx.fillRect(r.x, r.y + r.h, r.w + layout.gap, layout.gap);
+    }
+  }
 
   // Clock.
   const secs = Math.floor(m.time);
+  const top = touch ? 34 : 0;
   ctx.font = `bold ${14 * ui}px ${FONT}`;
   ctx.textAlign = 'center';
   ctx.fillStyle = 'rgba(255,255,255,0.75)';
-  ctx.fillText(`${Math.floor(secs / 60)}:${String(secs % 60).padStart(2, '0')}`, w / 2, 20 * ui + (aim.touch?.active ? 34 : 0));
+  ctx.fillText(`${Math.floor(secs / 60)}:${String(secs % 60).padStart(2, '0')}`, W / 2, 20 * ui + top);
   if (m.time < FLAG_LOCK_TIME) {
     ctx.font = `bold ${13 * ui}px ${FONT}`;
     ctx.fillStyle = '#ffd23f';
-    ctx.fillText(`FLAGS UNLOCK IN ${Math.ceil(FLAG_LOCK_TIME - m.time)}`, w / 2, 38 * ui + (aim.touch?.active ? 34 : 0));
+    ctx.fillText(`FLAGS UNLOCK IN ${Math.ceil(FLAG_LOCK_TIME - m.time)}`, W / 2, 38 * ui + top);
   }
 
-  if (me && !me.alive && !me.out && !m.over) {
-    banner(ctx, w, h, `Respawning in ${Math.ceil(me.respawnT)}…`, `${me.lives} ${me.lives === 1 ? 'life' : 'lives'} left`);
+  if (layout.spare) {
+    // Three players: the free cell holds a big minimap and the roster.
+    const s = layout.spare;
+    drawRoster(ctx, view, s.x + s.w, s.y, ui, false);
+    const mw = Math.min(s.w - 24, ((s.h - 24) * m.arena.w) / m.arena.h);
+    drawMinimap(ctx, view, s.x + (s.w - mw) / 2, s.y + s.h - (mw * m.arena.h) / m.arena.w - 12, mw);
+    return;
   }
-  if (aim.touch?.active) drawTouch(ctx, aim.touch, w, h);
+  drawRoster(ctx, view, W, 0, ui, W < 760 || views > 1);
+  const mw = clamp((views > 1 ? W * 0.13 : W * 0.19), 80, 190);
+  const mh = (mw * m.arena.h) / m.arena.w;
+  if (views === 1) {
+    // On a narrow screen the weapon bar needs the whole bottom: the map goes above it.
+    drawMinimap(ctx, view, W - mw - 8, H - mh - (W < 760 ? 64 : 8), mw);
+  } else {
+    // Where the views meet.
+    const stacked = layout.views[0]!.x === layout.views[1]!.x;
+    drawMinimap(ctx, view, stacked ? W - mw - 8 : (W - mw) / 2, stacked ? (H - mh) / 2 : views > 2 ? (H - mh) / 2 : H - mh - 8, mw);
+  }
 }
 
-function banner(ctx: CanvasRenderingContext2D, w: number, h: number, title: string, sub: string): void {
+function banner(ctx: CanvasRenderingContext2D, w: number, h: number, title: string, sub: string, ui: number): void {
   ctx.fillStyle = 'rgba(0,0,0,0.5)';
-  ctx.fillRect(0, h / 2 - 50, w, 100);
+  ctx.fillRect(0, h / 2 - 50 * ui, w, 100 * ui);
   ctx.textAlign = 'center';
   ctx.fillStyle = '#fff';
-  ctx.font = `bold 34px ${FONT}`;
+  ctx.font = `bold ${34 * ui}px ${FONT}`;
   ctx.fillText(title, w / 2, h / 2);
   ctx.font = `16px ${FONT}`;
   ctx.fillStyle = 'rgba(255,255,255,0.75)';
-  ctx.fillText(sub, w / 2, h / 2 + 28);
+  ctx.fillText(sub, w / 2, h / 2 + 28 * ui);
 }
 
 function panel(ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h: number): void {
@@ -126,17 +165,22 @@ function drawPlayerPanel(ctx: CanvasRenderingContext2D, t: Tank, x: number, y: n
 }
 
 function drawWeaponBar(ctx: CanvasRenderingContext2D, t: Tank, w: number, h: number, ui: number, touch: boolean): void {
-  // The bar takes at most the middle 56% of the width, leaving the corners to the minimap and the touch buttons.
-  const slot = clamp((w * 0.56) / WEAPON_ORDER.length - 4, 24, 54);
+  // The bar takes at most the middle 56% of the width, leaving the corners to the minimap and the touch buttons. In a small view
+  // (a split screen) only the weapons the tank carries are shown.
+  const full = (w * 0.56) / WEAPON_ORDER.length - 4 >= 26;
+  const list = full ? WEAPON_ORDER : WEAPON_ORDER.filter((id) => t.ammo[id] > 0);
+  const slot = full ? clamp((w * 0.56) / WEAPON_ORDER.length - 4, 26, 54) : clamp((w * 0.7) / list.length - 4, 24, 44);
   const gap = 4;
-  const total = WEAPON_ORDER.length * (slot + gap) - gap;
+  const total = list.length * (slot + gap) - gap;
   const x0 = w / 2 - total / 2;
   const y0 = h - slot - (touch ? 14 : 10);
-  WEAPON_ORDER.forEach((id, i) => {
+  list.forEach((id) => {
+    const i = WEAPON_ORDER.indexOf(id);
+    const k = list.indexOf(id);
     const def = WEAPONS[id];
     const ammo = t.ammo[id];
     const owned = ammo > 0;
-    const x = x0 + i * (slot + gap);
+    const x = x0 + k * (slot + gap);
     const sel = t.weapon === id;
     ctx.fillStyle = sel ? 'rgba(255,255,255,0.18)' : 'rgba(10,13,22,0.72)';
     ctx.strokeStyle = sel ? def.color : 'rgba(255,255,255,0.12)';
@@ -168,14 +212,15 @@ function drawWeaponBar(ctx: CanvasRenderingContext2D, t: Tank, w: number, h: num
   ctx.fillText(WEAPONS[t.weapon].name.toUpperCase(), w / 2, y0 - 8);
 }
 
-function drawRoster(ctx: CanvasRenderingContext2D, view: MatchView, w: number, ui: number, compact: boolean): void {
+/** The tanks, their armour, lives and flags, in a panel whose top right corner is at (right, top). */
+function drawRoster(ctx: CanvasRenderingContext2D, view: MatchView, right: number, top: number, ui: number, compact: boolean): void {
   const m = view.match;
   // Compact: no names, just the colour, the armour and the flag.
   const rw = (compact ? 120 : 210) * ui;
   const barX = compact ? 24 : 104;
   const rh = 22 * ui;
-  const x = w - rw - 8;
-  const y = 8;
+  const x = right - rw - 8;
+  const y = top + 8;
   panel(ctx, x, y, rw, rh * m.tanks.length + 10);
   m.tanks.forEach((t, i) => {
     const ry = y + 5 + i * rh;
@@ -223,14 +268,11 @@ function drawRoster(ctx: CanvasRenderingContext2D, view: MatchView, w: number, u
   });
 }
 
-function drawMinimap(ctx: CanvasRenderingContext2D, view: MatchView, w: number, h: number): void {
+/** The minimap, `mw` wide with its top left corner at (x, y). */
+function drawMinimap(ctx: CanvasRenderingContext2D, view: MatchView, x: number, y: number, mw: number): void {
   const m = view.match;
   const a = m.arena;
-  const mw = clamp(w * 0.19, 80, 190);
   const mh = (mw * a.h) / a.w;
-  const x = w - mw - 8;
-  // On a narrow screen the weapon bar needs the whole bottom: the map goes above it.
-  const y = h - mh - (w < 760 ? 64 : 8);
   let cache = minis.get(view);
   if (!cache || view.time - cache.t > 1.5) {
     const c = cache?.canvas ?? document.createElement('canvas');
@@ -280,19 +322,25 @@ function drawMinimap(ctx: CanvasRenderingContext2D, view: MatchView, w: number, 
       ctx.stroke();
     }
   }
-  // The visible part of the arena.
-  const tl = view.screenToWorld(0, 0);
-  const br = view.screenToWorld(w, h);
-  ctx.strokeStyle = 'rgba(255,255,255,0.5)';
-  ctx.strokeRect(x + clamp(tl.x, 0, a.w) * sx, y + clamp(tl.y, 0, a.h) * sy, (clamp(br.x, 0, a.w) - clamp(tl.x, 0, a.w)) * sx, (clamp(br.y, 0, a.h) - clamp(tl.y, 0, a.h)) * sy);
+  // The part of the arena each view shows.
+  for (const c of view.cams) {
+    const tl = c.screenToWorld(c.rect.x, c.rect.y);
+    const br = c.screenToWorld(c.rect.x + c.rect.w, c.rect.y + c.rect.h);
+    ctx.strokeStyle = c.player >= 0 && view.cams.length > 1 ? rgba(m.tanks[c.player]!.color, 0.8) : 'rgba(255,255,255,0.5)';
+    ctx.strokeRect(x + clamp(tl.x, 0, a.w) * sx, y + clamp(tl.y, 0, a.h) * sy, (clamp(br.x, 0, a.w) - clamp(tl.x, 0, a.w)) * sx, (clamp(br.y, 0, a.h) - clamp(tl.y, 0, a.h)) * sy);
+  }
 }
 
-function drawMessages(ctx: CanvasRenderingContext2D, view: MatchView, w: number, ui: number, top: number): void {
+function drawMessages(ctx: CanvasRenderingContext2D, cam: Cam, w: number, ui: number, top: number): void {
   ctx.textAlign = 'center';
-  view.messages.forEach((msg, i) => {
+  cam.messages.forEach((msg, i) => {
     const y = top + i * 24 * ui;
     ctx.globalAlpha = clamp(msg.t, 0, 1);
-    ctx.font = `bold ${(i === 0 ? 18 : 15) * ui}px ${FONT}`;
+    // A long message shrinks to fit a small view.
+    const size = (i === 0 ? 18 : 15) * ui;
+    ctx.font = `bold ${size}px ${FONT}`;
+    const fit = ctx.measureText(msg.text).width;
+    if (fit > w - 16) ctx.font = `bold ${Math.max(9, (size * (w - 16)) / fit)}px ${FONT}`;
     ctx.lineWidth = 4;
     ctx.strokeStyle = 'rgba(0,0,0,0.75)';
     ctx.strokeText(msg.text, w / 2, y);
@@ -303,9 +351,9 @@ function drawMessages(ctx: CanvasRenderingContext2D, view: MatchView, w: number,
 }
 
 /** Arrows on the edge of the screen: home while carrying a flag, and towards whoever has your flag. */
-function drawArrows(ctx: CanvasRenderingContext2D, view: MatchView, w: number, h: number): void {
+function drawArrows(ctx: CanvasRenderingContext2D, view: MatchView, cam: Cam, w: number, h: number): void {
   const m = view.match;
-  const me = view.human!;
+  const me = m.tanks[cam.player]!;
   if (!me.alive) return;
   const targets: { x: number; y: number; color: string; label: string }[] = [];
   if (me.carrying >= 0) {
@@ -315,7 +363,7 @@ function drawArrows(ctx: CanvasRenderingContext2D, view: MatchView, w: number, h
   const mine = m.flags[me.id]!;
   if (mine.state === 'carried' || mine.state === 'dropped') targets.push({ x: mine.x, y: mine.y, color: '#ff4d4d', label: 'YOUR FLAG' });
   for (const t of targets) {
-    const s = view.worldToScreen(t.x, t.y);
+    const s = cam.worldToView(t.x, t.y);
     if (s.x > 30 && s.x < w - 30 && s.y > 30 && s.y < h - 30) continue;
     const ang = Math.atan2(s.y - h / 2, s.x - w / 2);
     const k = Math.min((w / 2 - 50) / Math.abs(Math.cos(ang) || 1e-6), (h / 2 - 50) / Math.abs(Math.sin(ang) || 1e-6));

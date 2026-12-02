@@ -8,11 +8,12 @@ export function settingsScreen(app: AppApi): Screen {
   const shake = optionRow('Screen shake', () => app.setSettings({ shake: !app.settings().shake }), (c) => c.append(onOff(app.settings().shake)));
   const night = optionRow('Night mode', () => app.setSettings({ night: !app.settings().night }), (c) => c.append(onOff(app.settings().night)));
   const rumble = optionRow('Game pad rumble', () => app.setSettings({ rumble: !app.settings().rumble }), (c) => c.append(onOff(app.settings().rumble)));
+  const assist = optionRow('Turret aim assist', () => app.setSettings({ aimAssist: !app.settings().aimAssist }), (c) => c.append(onOff(app.settings().aimAssist)));
   const el = h(
     'div',
     { class: 'screen settings' },
     h('h1', null, 'SETTINGS'),
-    h('div', { class: 'card narrow' }, sound.row, music.row, shake.row, night.row, rumble.row),
+    h('div', { class: 'card narrow' }, sound.row, music.row, shake.row, night.row, rumble.row, assist.row),
     h('div', { class: 'menu row' }, button('BACK', () => app.closeOverlay(), 'primary')),
   );
   return { el, back: () => app.closeOverlay() };

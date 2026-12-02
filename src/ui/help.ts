@@ -14,14 +14,22 @@ export function helpScreen(app: AppApi): Screen {
     : [
         ['W / S or ↑ / ↓', 'Forwards / backwards'],
         ['A / D or ← / →', 'Turn the hull'],
-        ['Mouse', 'Aim the turret (the mortar lands where you point)'],
-        ['Left click, Space or K', 'Fire'],
-        ['J / L', 'Turn the turret without a mouse'],
+        ['Space, Enter or left click', 'Fire'],
+        ['(nothing)', 'The turret aims at the nearest enemy in sight by itself (aim assist)'],
+        ['Mouse', 'Aim the turret yourself (the mortar lands where you point)'],
+        ['Z / C', 'Turn the turret by hand (the assist waits a moment)'],
         ['Q / E, mouse wheel', 'Previous / next weapon'],
         ['1 … 0', 'Pick a weapon'],
         ['Esc or P', 'Pause'],
         ['M', 'Sound on / off'],
       ];
+  // Several people on one keyboard: each has a corner of it.
+  const sets: [string, string, string, string, string][] = [
+    ['WASD', 'W A S D', 'SPACE', 'Q / E', 'Z / C'],
+    ['Arrows', '↑ ← ↓ →', 'ENTER or R-SHIFT', ', / .', "; / '"],
+    ['IJKL', 'I J K L', 'H', 'U / O', 'Y / N'],
+    ['Numpad', '8 4 5 6', '0', '7 / 9', '1 / 3'],
+  ];
   const pad: [string, string][] = [
     ['Left stick', 'Drive: the tank heads where you push'],
     ['D-pad', 'Forwards / backwards, turn the hull'],
@@ -54,8 +62,13 @@ export function helpScreen(app: AppApi): Screen {
         ),
         h('h2', null, 'Controls'),
         h('table', { class: 'keys' }, ...keys.map(([k, d]) => h('tr', null, h('td', null, h('kbd', null, k)), h('td', null, d)))),
+        h('h2', null, 'Split screen: 2 to 4 players'),
+        h('p', null, 'Choose MULTIPLAYER and how many people play: the screen is shared, each picks a tank, a colour and their controls, with computer tanks or none at all. Each set of keys has its own corner of the keyboard; game pads are best for three or four.'),
+        h('table', { class: 'keys' }, h('tr', null, h('th', null, 'Keys'), h('th', null, 'Drive'), h('th', null, 'Fire'), h('th', null, 'Weapons'), h('th', null, 'Turret')), ...sets.map((r) => h('tr', null, ...r.map((c, i) => h('td', null, i === 0 ? h('b', null, c) : h('kbd', null, c)))))),
         h('h2', null, 'Game pad'),
         h('table', { class: 'keys' }, ...pad.map(([k, d]) => h('tr', null, h('td', null, h('kbd', null, k)), h('td', null, d)))),
+        h('h2', null, 'Aim assist'),
+        h('p', null, "Driving, aiming and firing at once is a lot for one keyboard, so the turret locks on to the nearest enemy you can see (brackets show which) and you only drive and fire. The mouse, a pad's right stick or the turret keys take over whenever you use them. It can be switched off in SETTINGS."),
         h('h2', null, 'Night mode'),
         h('p', null, 'Fight in the dark, by headlights, lamps and the glow of your base (SETTINGS, the battle setup or the pause menu). Explosions, shots, bonuses and lava light up the night.'),
       ),

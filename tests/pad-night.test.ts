@@ -31,13 +31,13 @@ describe('game pad', () => {
   it('turns button downs into presses once, and repeats a held menu direction', () => {
     let current = [pad({ down: [BUTTON.rb] })];
     const input = new PadInput(() => current);
-    expect(input.poll(0)).toEqual(['nextWeapon']);
+    expect(input.poll(0)).toEqual([{ press: 'nextWeapon', pad: 0 }]);
     expect(input.poll(50)).toEqual([]);
     current = [pad({ down: [BUTTON.down] })];
-    expect(input.poll(100)).toEqual(['down']);
+    expect(input.poll(100)).toEqual([{ press: 'down', pad: 0 }]);
     expect(input.poll(300)).toEqual([]);
-    expect(input.poll(600)).toEqual(['down']);
-    expect(input.poll(800)).toEqual(['down']);
+    expect(input.poll(600)).toEqual([{ press: 'down', pad: 0 }]);
+    expect(input.poll(800)).toEqual([{ press: 'down', pad: 0 }]);
     current = [pad()];
     expect(input.poll(900)).toEqual([]);
   });
@@ -70,17 +70,19 @@ describe('rumble', () => {
     let now = 0;
     let on = true;
     const h = new Haptics(() => rumblePad, () => on, () => now);
-    h.impact(12);
+    h.impact(0, 12);
     now = 50;
-    h.impact(2);
-    expect(played).toHaveLength(1);
-    now = 1000;
-    h.impact(2);
+    h.impact(0, 2);
+    // Another player's pad rumbles on its own.
+    h.impact(1, 2);
     expect(played).toHaveLength(2);
+    now = 1000;
+    h.impact(0, 2);
+    expect(played).toHaveLength(3);
     on = false;
     now = 5000;
-    h.impact(12);
-    expect(played).toHaveLength(2);
+    h.impact(0, 12);
+    expect(played).toHaveLength(3);
   });
 });
 

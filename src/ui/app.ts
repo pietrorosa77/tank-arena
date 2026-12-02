@@ -1,12 +1,14 @@
 import { AudioEngine, type Sfx } from '../core/audio';
-import { menuKey, PadInput, type PadLike, type PadPress } from '../core/gamepad';
+import { isPadScheme, keysOf, padIndex, SOLO_KEYS, type KeySet, type Scheme } from '../core/controls';
+import { menuKey, PadInput, type PadEvent, type PadLike, type PadState } from '../core/gamepad';
 import { Haptics, type RumblePad } from '../core/haptics';
 import { Input } from '../core/input';
 import { loadSettings, saveSettings, type Settings } from '../core/storage';
 import { TouchControls } from '../core/touch';
 import { WEAPON_ORDER } from '../game/data';
 import { Match, STEP, type MatchSetup } from '../game/match';
-import { steerTo } from '../game/tank';
+import { assistAim } from '../game/aim';
+import { steerTo, type Tank } from '../game/tank';
 import { MatchView, type AimInfo } from '../render/view';
 import { clear } from './dom';
 import { helpScreen } from './help';
@@ -45,7 +47,12 @@ export class App implements AppApi {
   private keyTurretAt = -1e9;
   /** When the right stick of a pad last aimed the turret (ms). */
   private padAimAt = -1e9;
-  private padAimDist = 320;
+  /** How far each player's pad last pushed the right stick, as a mortar range. */
+  private padAimDist: number[] = [320, 320, 320, 320];
+  /** What each player drives with, in a game with several (alone, a player has everything). */
+  private controls: Scheme[] = ['wasd'];
+  /** When each player last turned the turret by hand (keys or a pad's stick), which keeps the aim assist off for a moment. */
+  private manualAt: number[] = [];
   private isTouch: boolean;
   private pad: PadInput;
   private haptics: Haptics;
@@ -67,7 +74,7 @@ export class App implements AppApi {
     const browserPads = (): readonly (PadLike | null)[] => (typeof navigator.getGamepads === 'function' ? navigator.getGamepads() : []);
     this.pad = new PadInput(browserPads);
     this.haptics = new Haptics(
-      () => this.pad.activePad() as RumblePad | null,
+      (index) => this.pad.padAt(index) as RumblePad | null,
       () => this.cfg.rumble,
       () => performance.now(),
     );
@@ -129,11 +136,11 @@ export class App implements AppApi {
     this.show(titleScreen(this));
   }
 
-  openSetup(): void {
+  openSetup(humans?: number): void {
     if (this.mode !== 'menu') this.startAttract();
     this.mode = 'menu';
     this.audio.playMusic('menu');
-    this.show(setupScreen(this));
+    this.show(setupScreen(this, humans));
   }
 
   openHelp(): void {
@@ -158,12 +165,16 @@ export class App implements AppApi {
     this.audio.play('back');
   }
 
-  startMatch(setup: MatchSetup): void {
+  startMatch(setup: MatchSetup, controls?: Scheme[]): void {
     this.setup = setup;
+    if (controls) this.controls = controls;
     this.match = new Match(setup);
     this.view = new MatchView(this.match, this.audio);
     this.prepareView(this.view, true);
-    this.view.say('Destroy the enemy tanks or steal their flags!', '#ffd23f');
+    this.view.say(setup.players.length > 1 && setup.count === setup.players.length ? 'Destroy each other or steal the flags!' : 'Destroy the enemy tanks or steal their flags!', '#ffd23f');
+    this.manualAt = setup.players.map(() => -1e9);
+    // Only a mouse moved during the battle aims: the clicks that started it do not count.
+    this.input.mouseMovedAt = -1e9;
     this.mode = 'play';
     this.overT = 0;
     this.acc = 0;
@@ -178,6 +189,7 @@ export class App implements AppApi {
     if (this.mode !== 'paused') return;
     this.mode = 'play';
     this.input.reset();
+    this.input.mouseMovedAt = -1e9;
     this.show(null);
   }
 
@@ -201,7 +213,7 @@ export class App implements AppApi {
   private prepareView(v: MatchView, played: boolean): void {
     v.shakeOn = played && this.cfg.shake;
     v.night = this.cfg.night || this.nightParam;
-    v.onImpact = played ? (amount) => this.haptics.impact(amount) : null;
+    v.onImpact = played ? (tank, amount) => this.haptics.impact(this.padOf(tank), amount) : null;
   }
 
   private show(screen: Screen | null): void {
@@ -268,28 +280,48 @@ export class App implements AppApi {
     return r !== null;
   }
 
-  /** The presses of the game pad: the menus, or pause and weapons in battle. */
-  private padPresses(presses: PadPress[]): void {
-    for (const p of presses) {
+  /** The presses of the game pads: the menus, or pause and weapons in battle (for the player the pad belongs to). */
+  private padPresses(events: PadEvent[]): void {
+    for (const { press, pad } of events) {
       this.audio.unlock();
       const top = this.topScreen();
       if (top) {
-        if (p === 'pause' && this.mode === 'paused' && top === this.screen) {
+        if (press === 'pause' && this.mode === 'paused' && top === this.screen) {
           this.resume();
           continue;
         }
-        const code = menuKey(p);
+        const code = menuKey(press);
         if (code) this.menuKey(top, code, true);
         continue;
       }
-      if (this.mode !== 'play') continue;
-      const t = this.match?.tanks[this.match.human];
-      if (p === 'pause') this.pause();
-      else if (t && p === 'prevWeapon') t.control.weaponDelta -= 1;
-      else if (t && p === 'nextWeapon') t.control.weaponDelta += 1;
+      if (this.mode !== 'play' || !this.match) continue;
+      if (press === 'pause') {
+        this.pause();
+        continue;
+      }
+      const t = this.playerOfPad(pad);
+      if (t && press === 'prevWeapon') t.control.weaponDelta -= 1;
+      else if (t && press === 'nextWeapon') t.control.weaponDelta += 1;
     }
   }
 
+  /** The tank a pad drives: alone, any pad drives it; with others, the pad a player chose. */
+  private playerOfPad(pad: number): Tank | null {
+    const m = this.match!;
+    if (m.humans.length === 1) return m.tanks[m.humans[0]!]!;
+    const i = this.controls.findIndex((s, k) => k < m.humans.length && padIndex(s) === pad);
+    return i >= 0 ? m.tanks[m.humans[i]!]! : null;
+  }
+
+  /** The pad (browser number) of the player driving `tank`, or -1. */
+  private padOf(tank: number): number {
+    const m = this.match;
+    if (!m) return -1;
+    const i = m.humans.indexOf(tank);
+    if (i < 0) return -1;
+    if (m.humans.length === 1) return this.pad.state?.index ?? -1;
+    return padIndex(this.controls[i] ?? 'wasd');
+  }
   private pause(): void {
     if (this.mode !== 'play' || this.match?.over) return;
     this.mode = 'paused';
@@ -300,7 +332,7 @@ export class App implements AppApi {
   }
 
   private startAttract(): void {
-    this.match = new Match({ seed: (Math.random() * 2 ** 31) >>> 0, arena: 'random', count: 6, player: null, difficulty: 1, lives: 1 });
+    this.match = new Match({ seed: (Math.random() * 2 ** 31) >>> 0, arena: 'random', count: 6, players: [], difficulty: 1, lives: 1 });
     this.view = new MatchView(this.match, this.audio);
     this.prepareView(this.view, false);
     this.attractT = 0;
@@ -327,8 +359,8 @@ export class App implements AppApi {
     this.touch.enabled = playing;
     if (m && v) {
       const running = this.mode === 'menu' || this.mode === 'results' || playing;
-      let look: { x: number; y: number } | null = null;
-      if (playing) look = this.feedControls(m, v, w, h);
+      let fed: Fed = { looks: [], aims: [] };
+      if (playing) fed = this.feedControls(m, v, now);
       else this.input.takePresses();
       if (running) {
         this.acc += dt;
@@ -339,11 +371,10 @@ export class App implements AppApi {
           steps++;
         }
         if (steps === 8) this.acc = 0;
-        v.update(dt, look);
+        v.update(dt, fed.looks);
       }
       this.ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
-      const aim: AimInfo = { mouse: playing && this.mouseAiming() ? { x: this.input.mouseX, y: this.input.mouseY } : null, touch: playing ? this.touch : null };
-      v.render(this.ctx, w, h, aim, this.mode === 'play' || this.mode === 'paused');
+      v.render(this.ctx, w, h, fed.aims, this.mode === 'play' || this.mode === 'paused');
 
       if (this.mode === 'play' && m.over) {
         this.overT += dt;
@@ -359,7 +390,7 @@ export class App implements AppApi {
 
   private showResults(m: Match): void {
     this.mode = 'results';
-    const won = m.winner === m.human;
+    const won = m.humans.includes(m.winner);
     this.audio.play(won ? 'win' : 'lose');
     this.audio.playMusic('menu');
     this.show(resultsScreen(this, m));
@@ -369,71 +400,105 @@ export class App implements AppApi {
     return !this.isTouch && this.input.mouseMovedAt > this.keyTurretAt && this.input.mouseMovedAt > this.padAimAt;
   }
 
-  /** Reads the keys, mouse, touch and game pad into the human tank's controls. Returns the camera's look-ahead. */
-  private feedControls(m: Match, v: MatchView, w: number, h: number): { x: number; y: number } | null {
-    const t = m.tanks[m.human];
+  /**
+   * Reads the keys, mouse, touch and game pads into the players' tanks. Alone, a player has every key of the first two sets,
+   * the mouse, the touch sticks and any pad; with others, each has their own keys or pad. The turret is aimed, in this order, by
+   * the touch stick, the pad's right stick, the mouse, the turret keys, and otherwise by the aim assist.
+   */
+  private feedControls(m: Match, v: MatchView, now: number): Fed {
     const presses = this.input.takePresses();
     const wheel = this.input.takeWheel();
+    const fed: Fed = { looks: [], aims: [] };
     if (this.touch.takePauseTaps()) {
       this.pause();
-      return null;
+      return fed;
     }
-    if (!t) return null;
-    const c = t.control;
-    const k = this.input;
-    const pad = this.pad.state;
-    c.throttle = clampUnit((k.isDown('KeyW', 'ArrowUp') ? 1 : 0) - (k.isDown('KeyS', 'ArrowDown') ? 1 : 0) + (pad?.throttle ?? 0));
-    c.turn = clampUnit((k.isDown('KeyD', 'ArrowRight') ? 1 : 0) - (k.isDown('KeyA', 'ArrowLeft') ? 1 : 0) + (pad?.turn ?? 0));
-    c.fire = k.mouseDown || k.isDown('Space', 'KeyK') || !!pad?.fire;
-
-    for (const p of presses) {
-      if (p === 'KeyQ') c.weaponDelta -= 1;
-      else if (p === 'KeyE') c.weaponDelta += 1;
-      else {
-        const i = DIGITS.indexOf(p);
-        if (i >= 0) c.selectWeapon = WEAPON_ORDER[i]!;
+    const solo = m.humans.length === 1;
+    m.humans.forEach((id, i) => {
+      const t = m.tanks[id]!;
+      const cam = v.cams[i]!;
+      const scheme = this.controls[i] ?? 'wasd';
+      const keys: KeySet | null = solo ? SOLO_KEYS : keysOf(scheme);
+      const pad: PadState | null = solo ? this.pad.state : isPadScheme(scheme) ? (this.pad.states.get(padIndex(scheme)) ?? null) : null;
+      const c = t.control;
+      const k = this.input;
+      const held = (codes: string[] | undefined) => !!codes && k.isDown(...codes);
+      c.throttle = clampUnit((held(keys?.up) ? 1 : 0) - (held(keys?.down) ? 1 : 0) + (pad?.throttle ?? 0));
+      c.turn = clampUnit((held(keys?.right) ? 1 : 0) - (held(keys?.left) ? 1 : 0) + (pad?.turn ?? 0));
+      c.fire = held(keys?.fire) || !!pad?.fire || (solo && k.mouseDown);
+      for (const p of presses) {
+        if (keys?.prev.includes(p)) c.weaponDelta -= 1;
+        else if (keys?.next.includes(p)) c.weaponDelta += 1;
+        else if (solo) {
+          const w = DIGITS.indexOf(p);
+          if (w >= 0) c.selectWeapon = WEAPON_ORDER[w]!;
+        }
       }
-    }
-    if (wheel) c.weaponDelta += wheel;
-    const taps = this.touch.takeWeaponTaps();
-    if (taps) c.weaponDelta += taps;
+      if (solo && wheel) c.weaponDelta += wheel;
+      if (solo) c.weaponDelta += this.touch.takeWeaponTaps();
 
-    const turretKeys = (k.isDown('KeyL', 'Period') ? 1 : 0) - (k.isDown('KeyJ', 'Comma') ? 1 : 0);
-    if (turretKeys !== 0) this.keyTurretAt = performance.now();
+      const turretKeys = (held(keys?.turretR) ? 1 : 0) - (held(keys?.turretL) ? 1 : 0);
+      if (turretKeys !== 0) {
+        this.manualAt[i] = now;
+        if (solo) this.keyTurretAt = now;
+      }
 
-    let look: { x: number; y: number } | null = null;
-    const moveStick = TouchControls.read(this.touch.move);
-    if (moveStick && moveStick.amount > 0.15) steerTo(t, moveStick.angle, moveStick.amount, true);
-    else if (pad && pad.move.amount > 0) steerTo(t, pad.move.angle, pad.move.amount, true);
-    const aimStick = TouchControls.read(this.touch.aim);
-    if (pad && pad.aim.amount > 0) {
-      this.padAimAt = performance.now();
-      this.padAimDist = 120 + pad.aim.amount * 350;
-    }
-    if (aimStick && aimStick.amount > 0.15) {
-      c.aim = aimStick.angle;
-      c.aimDist = 120 + aimStick.amount * 330;
-      c.fire = aimStick.amount > 0.6;
-      look = { x: Math.cos(aimStick.angle) * 200, y: Math.sin(aimStick.angle) * 200 };
-    } else if (pad && pad.aim.amount > 0) {
-      c.aim = pad.aim.angle;
-      c.aimDist = this.padAimDist;
-      look = { x: Math.cos(pad.aim.angle) * 120 * (1 + pad.aim.amount), y: Math.sin(pad.aim.angle) * 120 * (1 + pad.aim.amount) };
-    } else if (this.mouseAiming()) {
-      const p = v.screenToWorld(k.mouseX, k.mouseY);
-      c.aim = Math.atan2(p.y - t.y, p.x - t.x);
-      c.aimDist = Math.hypot(p.x - t.x, p.y - t.y);
-      look = { x: k.mouseX - w / 2, y: k.mouseY - h / 2 };
-    } else {
-      // The keys turn the turret; with the pad's right stick let go, it stays where it was pointed.
-      c.aim = null;
-      c.turretTurn = turretKeys;
-      c.aimDist = this.padAimAt > this.keyTurretAt ? this.padAimDist : 320;
-    }
-    return look;
+      // Driving.
+      const moveStick = solo ? TouchControls.read(this.touch.move) : null;
+      if (moveStick && moveStick.amount > 0.15) steerTo(t, moveStick.angle, moveStick.amount, true);
+      else if (pad && pad.move.amount > 0) steerTo(t, pad.move.angle, pad.move.amount, true);
+
+      // Aiming.
+      let look: { x: number; y: number } | null = null;
+      cam.lock = -1;
+      const aimStick = solo ? TouchControls.read(this.touch.aim) : null;
+      if (pad && pad.aim.amount > 0) {
+        this.manualAt[i] = now;
+        if (solo) this.padAimAt = now;
+        this.padAimDist[i] = 120 + pad.aim.amount * 350;
+      }
+      const mouse = solo && this.mouseAiming();
+      if (aimStick && aimStick.amount > 0.15) {
+        c.aim = aimStick.angle;
+        c.aimDist = 120 + aimStick.amount * 330;
+        c.fire = aimStick.amount > 0.6;
+        look = { x: Math.cos(aimStick.angle) * 200, y: Math.sin(aimStick.angle) * 200 };
+      } else if (pad && pad.aim.amount > 0) {
+        c.aim = pad.aim.angle;
+        c.aimDist = this.padAimDist[i]!;
+        look = { x: Math.cos(pad.aim.angle) * 120 * (1 + pad.aim.amount), y: Math.sin(pad.aim.angle) * 120 * (1 + pad.aim.amount) };
+      } else if (mouse) {
+        const p = cam.screenToWorld(k.mouseX, k.mouseY);
+        c.aim = Math.atan2(p.y - t.y, p.x - t.x);
+        c.aimDist = Math.hypot(p.x - t.x, p.y - t.y);
+        look = { x: k.mouseX - cam.rect.x - cam.rect.w / 2, y: k.mouseY - cam.rect.y - cam.rect.h / 2 };
+      } else if (turretKeys !== 0 || now - (this.manualAt[i] ?? -1e9) < MANUAL_HOLD_MS || !this.cfg.aimAssist) {
+        // Turned by hand a moment ago (or no assist): the keys turn the turret, otherwise it stays where it was pointed.
+        c.aim = null;
+        c.turretTurn = turretKeys;
+        c.aimDist = this.padAimDist[i]!;
+      } else {
+        const a = assistAim(m, t);
+        c.aim = a.angle;
+        c.aimDist = a.dist;
+        c.turretTurn = 0;
+        cam.lock = a.target;
+      }
+      fed.looks.push(look);
+      fed.aims.push({ mouse: mouse ? { x: k.mouseX, y: k.mouseY } : null, touch: solo ? this.touch : null });
+    });
+    return fed;
   }
 }
 
+/** What the controls give the view: each player's camera look-ahead and aiming devices. */
+interface Fed {
+  looks: ({ x: number; y: number } | null)[];
+  aims: AimInfo[];
+}
+
+/** After turning the turret by hand, the aim assist leaves it alone for this long. */
+const MANUAL_HOLD_MS = 1500;
 const clampUnit = (v: number): number => Math.max(-1, Math.min(1, v));
 
 function safeStorage(): Storage | null {

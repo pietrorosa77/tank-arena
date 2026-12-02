@@ -1,13 +1,26 @@
 import { DIFFICULTY_NAMES, TANK_ORDER, TEAM_COLORS, type Difficulty, type TankModelId } from '../game/data';
+import { defaultScheme, SCHEMES, type Scheme } from './controls';
 
-export interface SetupPrefs {
-  count: number;
-  arena: string;
+export const MAX_PLAYERS = 4;
+
+/** What one person plays with. */
+export interface PlayerPrefs {
+  name: string;
   model: TankModelId;
   color: number;
+  controls: Scheme;
+}
+
+export interface SetupPrefs {
+  /** How many people play (1 to 4). */
+  humans: number;
+  /** How many tanks in all, the people's included. */
+  count: number;
+  arena: string;
   difficulty: Difficulty;
   lives: number;
-  name: string;
+  /** Always four, so that a second player keeps their choices while the game is played alone. */
+  players: PlayerPrefs[];
 }
 
 export interface Settings {
@@ -19,10 +32,16 @@ export interface Settings {
   night: boolean;
   /** Game pad vibration. */
   rumble: boolean;
+  /** The turret locks on to the nearest enemy in sight when nobody aims it by hand (mouse, stick or turret keys). */
+  aimAssist: boolean;
   setup: SetupPrefs;
 }
 
 const KEY = 'tank-arena:settings';
+
+const MODELS_BY_PLAYER: TankModelId[] = ['bulldog', 'viper', 'scorpion', 'rhino'];
+
+export const defaultPlayer = (i: number): PlayerPrefs => ({ name: i === 0 ? 'Player' : `Player ${i + 1}`, model: MODELS_BY_PLAYER[i] ?? 'bulldog', color: i, controls: defaultScheme(i) });
 
 export const defaultSettings = (): Settings => ({
   sound: true,
@@ -30,31 +49,44 @@ export const defaultSettings = (): Settings => ({
   shake: true,
   night: false,
   rumble: true,
-  setup: { count: 4, arena: 'random', model: 'bulldog', color: 0, difficulty: 1, lives: 1, name: 'Player' },
+  aimAssist: true,
+  setup: { humans: 1, count: 4, arena: 'random', difficulty: 1, lives: 1, players: [0, 1, 2, 3].map(defaultPlayer) },
 });
 
-/** Reads the settings, mending anything missing or out of range. */
+/** Reads the settings, mending anything missing or out of range. Settings saved before there were several players are kept. */
 export function loadSettings(storage: Pick<Storage, 'getItem'> | null): Settings {
   const d = defaultSettings();
   try {
     const raw = storage?.getItem(KEY);
     if (!raw) return d;
     const s = JSON.parse(raw) as Partial<Settings>;
-    const su = (s.setup ?? {}) as Partial<SetupPrefs>;
+    const su = (s.setup ?? {}) as Partial<SetupPrefs> & { name?: unknown; model?: unknown; color?: unknown };
+    const saved = Array.isArray(su.players) ? (su.players as Partial<PlayerPrefs>[]) : [{ name: su.name, model: su.model, color: su.color } as Partial<PlayerPrefs>];
+    const players = [0, 1, 2, 3].map((i) => {
+      const p = saved[i] ?? {};
+      const dp = defaultPlayer(i);
+      return {
+        name: typeof p.name === 'string' && p.name.trim() ? p.name.slice(0, 12) : dp.name,
+        model: TANK_ORDER.includes(p.model as TankModelId) ? (p.model as TankModelId) : dp.model,
+        color: inRange(p.color, 0, TEAM_COLORS.length - 1) ? p.color! : dp.color,
+        controls: SCHEMES.includes(p.controls as Scheme) ? (p.controls as Scheme) : dp.controls,
+      };
+    });
+    const bool = (v: unknown, dv: boolean) => (typeof v === 'boolean' ? v : dv);
     return {
-      sound: typeof s.sound === 'boolean' ? s.sound : d.sound,
-      music: typeof s.music === 'boolean' ? s.music : d.music,
-      shake: typeof s.shake === 'boolean' ? s.shake : d.shake,
-      night: typeof s.night === 'boolean' ? s.night : d.night,
-      rumble: typeof s.rumble === 'boolean' ? s.rumble : d.rumble,
+      sound: bool(s.sound, d.sound),
+      music: bool(s.music, d.music),
+      shake: bool(s.shake, d.shake),
+      night: bool(s.night, d.night),
+      rumble: bool(s.rumble, d.rumble),
+      aimAssist: bool(s.aimAssist, d.aimAssist),
       setup: {
+        humans: inRange(su.humans, 1, MAX_PLAYERS) ? su.humans! : d.setup.humans,
         count: inRange(su.count, 2, 8) ? su.count! : d.setup.count,
         arena: typeof su.arena === 'string' ? su.arena : d.setup.arena,
-        model: TANK_ORDER.includes(su.model as TankModelId) ? (su.model as TankModelId) : d.setup.model,
-        color: inRange(su.color, 0, TEAM_COLORS.length - 1) ? su.color! : d.setup.color,
         difficulty: inRange(su.difficulty, 0, DIFFICULTY_NAMES.length - 1) ? (su.difficulty as Difficulty) : d.setup.difficulty,
         lives: inRange(su.lives, 1, 5) ? su.lives! : d.setup.lives,
-        name: typeof su.name === 'string' && su.name.trim() ? su.name.slice(0, 12) : d.setup.name,
+        players,
       },
     };
   } catch {

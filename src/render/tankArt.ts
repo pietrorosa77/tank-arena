@@ -13,6 +13,10 @@ export interface TankLook {
   weapon: WeaponId;
   /** 0 to 1: how white the tank flashes after a hit. */
   flash: number;
+  /** 0 (as new) to 1 (about to blow up): how battered the tank looks. */
+  damage?: number;
+  /** Places the scars differently on every tank. */
+  seed?: number;
 }
 
 /** Draws a tank centred on (x, y), facing `look.angle`, its turret at `look.turret`. */
@@ -30,14 +34,18 @@ export function drawTank(ctx: CanvasRenderingContext2D, look: TankLook, x: numbe
   ctx.fill();
   ctx.restore();
 
+  const damage = look.damage ?? 0;
+  const seed = look.seed ?? 0;
   ctx.save();
   ctx.rotate(look.angle);
   HULLS[look.model](ctx, look, r, time);
+  if (damage > 0.2) drawScars(ctx, r, damage, seed, time, 1.05);
   ctx.restore();
 
   ctx.save();
   ctx.rotate(look.turret);
   TURRETS[look.model](ctx, look, r, time);
+  if (damage > 0.45) drawScars(ctx, r * 0.5, damage - 0.25, seed + 7, time, 1);
   ctx.restore();
 
   if (look.flash > 0) {
@@ -377,5 +385,114 @@ export function drawFlag(ctx: CanvasRenderingContext2D, x: number, y: number, co
   ctx.beginPath();
   ctx.arc(0, -35, 2.5, 0, Math.PI * 2);
   ctx.fill();
+  ctx.restore();
+}
+
+/** A number from 0 to 1 that is always the same for the same seed and index. */
+const scar = (seed: number, i: number): number => {
+  const v = Math.sin(seed * 12.9898 + i * 78.233) * 43758.5453;
+  return v - Math.floor(v);
+};
+
+/**
+ * Battle damage, drawn over a hull (or a turret) of radius `r` in its own frame: scorch marks from 20 %, dents, scratches and
+ * a torn-off plate from 45 %, cracks with embers and dulled paint from 65 %, and flickering flames from 85 %.
+ */
+function drawScars(ctx: CanvasRenderingContext2D, r: number, damage: number, seed: number, time: number, extent: number): void {
+  const d = Math.min(1, damage);
+  const at = (i: number) => ({ x: (scar(seed, i) - 0.5) * 1.7 * r * extent, y: (scar(seed, i + 50) - 0.5) * 1.3 * r * extent });
+  ctx.save();
+  ctx.beginPath();
+  ctx.roundRect(-r * 1.1 * extent, -r * 0.75 * extent, r * 2.2 * extent, r * 1.5 * extent, r * 0.25);
+  ctx.clip();
+
+  // Paint dulled and blackened as the armour goes.
+  if (d > 0.65) {
+    ctx.fillStyle = `rgba(20,14,10,${(d - 0.65) * 0.9})`;
+    ctx.fillRect(-r * 1.2, -r, r * 2.4, r * 2);
+  }
+  // Scorch marks.
+  const scorches = d > 0.65 ? 4 : d > 0.45 ? 3 : 2;
+  for (let i = 0; i < scorches; i++) {
+    const p = at(i);
+    const rad = r * (0.25 + scar(seed, i + 100) * 0.25);
+    const g = ctx.createRadialGradient(p.x, p.y, 0, p.x, p.y, rad);
+    g.addColorStop(0, 'rgba(15,10,6,0.75)');
+    g.addColorStop(1, 'rgba(15,10,6,0)');
+    ctx.fillStyle = g;
+    ctx.beginPath();
+    ctx.arc(p.x, p.y, rad, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  if (d > 0.45) {
+    // A torn-off plate: bare metal with rivet holes.
+    const p = at(10);
+    ctx.save();
+    ctx.translate(p.x, p.y);
+    ctx.rotate(scar(seed, 11) * Math.PI);
+    ctx.fillStyle = '#7c8088';
+    ctx.fillRect(-r * 0.28, -r * 0.18, r * 0.56, r * 0.36);
+    ctx.strokeStyle = '#3a3c40';
+    ctx.lineWidth = 1;
+    ctx.strokeRect(-r * 0.28, -r * 0.18, r * 0.56, r * 0.36);
+    ctx.fillStyle = '#2a2b2e';
+    for (const [qx, qy] of [[-0.2, -0.1], [0.2, -0.1], [-0.2, 0.1], [0.2, 0.1]] as const) ctx.fillRect(qx * r - 0.8, qy * r - 0.8, 1.6, 1.6);
+    ctx.restore();
+    // Dents and scratches.
+    ctx.strokeStyle = 'rgba(220,225,235,0.55)';
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    for (let i = 0; i < 4; i++) {
+      const q = at(20 + i);
+      const a = scar(seed, 30 + i) * Math.PI;
+      const len = r * (0.25 + scar(seed, 40 + i) * 0.3);
+      ctx.moveTo(q.x, q.y);
+      ctx.lineTo(q.x + Math.cos(a) * len, q.y + Math.sin(a) * len);
+    }
+    ctx.stroke();
+    ctx.fillStyle = 'rgba(0,0,0,0.35)';
+    for (let i = 0; i < 3; i++) {
+      const q = at(60 + i);
+      ctx.beginPath();
+      ctx.ellipse(q.x, q.y, r * 0.12, r * 0.08, scar(seed, 70 + i) * 3, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  }
+  if (d > 0.65) {
+    // Cracks, with embers glowing in them.
+    ctx.lineWidth = 1.4;
+    for (let i = 0; i < 2; i++) {
+      const q = at(80 + i);
+      let x = q.x;
+      let y = q.y;
+      ctx.strokeStyle = '#120c08';
+      ctx.beginPath();
+      ctx.moveTo(x, y);
+      for (let k = 0; k < 4; k++) {
+        x += (scar(seed, 90 + i * 10 + k) - 0.5) * r * 0.5;
+        y += (scar(seed, 120 + i * 10 + k) - 0.5) * r * 0.5;
+        ctx.lineTo(x, y);
+      }
+      ctx.stroke();
+      const glow = 0.5 + 0.5 * Math.sin(time * 7 + i * 2 + seed);
+      ctx.fillStyle = `rgba(255,${120 + Math.round(glow * 80)},40,${0.5 + glow * 0.4})`;
+      ctx.beginPath();
+      ctx.arc(q.x, q.y, 1.6 + glow, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  }
+  if (d > 0.85) {
+    // Small flames licking out of the wreck-to-be.
+    const p = at(150);
+    const f = 0.6 + 0.4 * Math.sin(time * 18 + seed);
+    ctx.fillStyle = `rgba(255,140,30,${0.7 * f})`;
+    ctx.beginPath();
+    ctx.ellipse(p.x, p.y, r * 0.22 * f, r * 0.14 * f, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = `rgba(255,230,120,${0.8 * f})`;
+    ctx.beginPath();
+    ctx.arc(p.x, p.y, r * 0.07 * f, 0, Math.PI * 2);
+    ctx.fill();
+  }
   ctx.restore();
 }
