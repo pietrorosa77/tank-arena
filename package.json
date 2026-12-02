@@ -1,0 +1,19 @@
+{
+  "name": "tank-arena",
+  "version": "1.0.0",
+  "description": "Top-down last-tank-standing arena battle with capture the flag, that runs in the browser",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc --noEmit && vite build",
+    "preview": "vite preview",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run"
+  },
+  "devDependencies": {
+    "typescript": "^5.6.3",
+    "vite": "^6.3.5",
+    "vitest": "^3.2.4"
+  }
+}

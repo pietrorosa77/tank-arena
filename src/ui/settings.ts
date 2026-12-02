@@ -1,0 +1,17 @@
+import { button, h, optionRow } from './dom';
+import type { AppApi, Screen } from './types';
+
+export function settingsScreen(app: AppApi): Screen {
+  const onOff = (v: boolean) => (v ? 'ON' : 'OFF');
+  const sound = optionRow('Sound effects', () => app.setSettings({ sound: !app.settings().sound }), (c) => c.append(onOff(app.settings().sound)));
+  const music = optionRow('Music', () => app.setSettings({ music: !app.settings().music }), (c) => c.append(onOff(app.settings().music)));
+  const shake = optionRow('Screen shake', () => app.setSettings({ shake: !app.settings().shake }), (c) => c.append(onOff(app.settings().shake)));
+  const el = h(
+    'div',
+    { class: 'screen settings' },
+    h('h1', null, 'SETTINGS'),
+    h('div', { class: 'card narrow' }, sound.row, music.row, shake.row),
+    h('div', { class: 'menu row' }, button('BACK', () => app.closeOverlay(), 'primary')),
+  );
+  return { el, back: () => app.closeOverlay() };
+}

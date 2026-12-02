@@ -1,0 +1,367 @@
+import { clamp, wrapAngle, type Vec2 } from '../core/math';
+import { Rng } from '../core/rng';
+import { blocksShot, clearPath, CRATE, findPath, lineOfSight, TILE, tileAt } from './arena';
+import { FLAG_LOCK_TIME, WEAPONS, type WeaponId } from './data';
+import type { Match } from './match';
+import { steerTo, type Tank } from './tank';
+
+type GoalKind = 'home' | 'chase' | 'return' | 'pickup' | 'flag' | 'hunt' | 'defend' | 'roam';
+
+/** How each difficulty plays: aiming error (rad), reaction time (s), how much it leads a moving target, thinking interval (s). */
+const SKILL = [
+  { aimErr: 0.2, react: 0.75, lead: 0.35, think: 0.6, fireRange: 0.75 },
+  { aimErr: 0.09, react: 0.4, lead: 0.75, think: 0.4, fireRange: 0.9 },
+  { aimErr: 0.035, react: 0.15, lead: 1, think: 0.25, fireRange: 1 },
+] as const;
+
+/** The computer driver of one tank. */
+export class TankAI {
+  readonly tankId: number;
+  private rng: Rng;
+  private thinkT = 0;
+  goal: Vec2 | null = null;
+  goalKind: GoalKind = 'roam';
+  private goalTank = -1;
+  private path: Vec2[] = [];
+  private pathT = 0;
+  private pathGoal: Vec2 | null = null;
+  private targetId = -1;
+  private reactT = 0;
+  private reverseT = 0;
+  private aimErr = 0;
+  private aimErrT = 0;
+  private strafe: 1 | -1 = 1;
+  private strafeT = 0;
+  /** How keen this driver is on stealing flags rather than hunting tanks (0 to 1). */
+  private aggression: number;
+  /** The plan (flag or hunt) sticks for a while so the tank does not dither. */
+  private planT = 0;
+  private planFlag = false;
+  private roamPoint: Vec2 | null = null;
+
+  constructor(tankId: number, seed: number) {
+    this.tankId = tankId;
+    this.rng = new Rng(seed);
+    this.aggression = this.rng.range(0.35, 0.85);
+  }
+
+  update(m: Match, t: Tank, dt: number): void {
+    const skill = SKILL[t.difficulty];
+    this.thinkT -= dt;
+    this.planT -= dt;
+    this.pathT -= dt;
+    this.reactT -= dt;
+    this.strafeT -= dt;
+    this.aimErrT -= dt;
+    if (this.aimErrT <= 0) {
+      this.aimErrT = this.rng.range(0.3, 0.8);
+      this.aimErr = this.rng.normal() * skill.aimErr;
+    }
+    if (this.strafeT <= 0) {
+      this.strafeT = this.rng.range(1.2, 3);
+      this.strafe = this.rng.sign();
+    }
+    if (this.thinkT <= 0) {
+      this.thinkT = skill.think * this.rng.range(0.8, 1.2);
+      this.think(m, t);
+    }
+
+    const target = this.pickTarget(m, t);
+    this.drive(m, t, target, dt);
+    this.aimAndFire(m, t, target);
+  }
+
+  // -------------------------------------------------------------------------------------------------------------------
+
+  private think(m: Match, t: Tank): void {
+    const enemies = m.tanks.filter((o) => o.alive && o.id !== t.id);
+    const near = (p: Vec2) => Math.hypot(p.x - t.x, p.y - t.y);
+    const myFlag = m.flags[t.id]!;
+    const home = m.baseOf(t.id);
+
+    const set = (kind: GoalKind, p: Vec2, tankId = -1) => {
+      this.goalKind = kind;
+      this.goal = { x: p.x, y: p.y };
+      this.goalTank = tankId;
+    };
+
+    // 1. Carrying a flag: go home, nothing else matters.
+    if (t.carrying >= 0) return set('home', home);
+
+    // 2. Our flag has been taken: chase the thief, or pick it up where it fell.
+    if (myFlag.state === 'carried' && myFlag.carrier >= 0) {
+      const thief = m.tanks[myFlag.carrier]!;
+      return set('chase', thief, thief.id);
+    }
+    if (myFlag.state === 'dropped' && near(myFlag) < 1100) return set('return', myFlag);
+
+    // 3. Grab anything lying right next to us.
+    const handy = m.pickups.find((p) => near(p) < 150 && this.wants(t, p.kind, p.weapon));
+    if (handy) return set('pickup', handy);
+
+    // 4. Badly hurt: look for a repair kit.
+    if (t.armour < t.maxArmour * 0.4) {
+      const kit = nearest(m.pickups.filter((p) => p.kind === 'repair' || p.kind === 'shield'), t, 800);
+      if (kit) return set('pickup', kit);
+    }
+
+    // 5. Only the cannon: fetch a weapon if one is not too far.
+    if (t.owned().length === 1) {
+      const crate = nearest(m.pickups.filter((p) => p.kind === 'weapon' || p.kind === 'ammo'), t, 520);
+      if (crate) return set('pickup', crate);
+    }
+
+    // 6. Someone is at our flag: defend it.
+    if (myFlag.state === 'home') {
+      const raider = enemies.find((o) => Math.hypot(o.x - home.x, o.y - home.y) < 260);
+      if (raider && near(home) < 900) return set('defend', raider, raider.id);
+    }
+
+    // 7. The plan: steal a flag or hunt a tank.
+    if (this.planT <= 0) {
+      this.planT = this.rng.range(5, 10);
+      this.planFlag = this.rng.chance(this.aggression);
+    }
+    if (this.planFlag && m.time >= FLAG_LOCK_TIME - 4) {
+      const flags = m.flags.filter((f) => f.team !== t.id && (f.state === 'home' || f.state === 'dropped'));
+      const flag = nearest(flags, t, Infinity);
+      if (flag) return set('flag', flag);
+    }
+    const prey = nearest(enemies, t, Infinity);
+    if (prey) return set('hunt', prey, prey.id);
+
+    if (!this.roamPoint || near(this.roamPoint) < 60) this.roamPoint = { x: this.rng.range(TILE * 2, m.arena.w - TILE * 2), y: this.rng.range(TILE * 2, m.arena.h - TILE * 2) };
+    set('roam', this.roamPoint);
+  }
+
+  private wants(t: Tank, kind: string, weapon: WeaponId | null): boolean {
+    if (kind === 'repair') return t.armour < t.maxArmour * 0.9;
+    if (kind === 'weapon') return weapon !== null && t.ammo[weapon] < WEAPONS[weapon].maxAmmo;
+    return true;
+  }
+
+  /** The enemy to shoot at: the one we are after, or the nearest we can see. */
+  private pickTarget(m: Match, t: Tank): Tank | null {
+    let best: Tank | null = null;
+    let bestScore = Infinity;
+    for (const o of m.tanks) {
+      if (!o.alive || o.id === t.id) continue;
+      const d = Math.hypot(o.x - t.x, o.y - t.y);
+      if (d > 760) continue;
+      const los = lineOfSight(m.arena, t.x, t.y, o.x, o.y);
+      const lob = !los && t.ammo.mortar > 0 && d < WEAPONS.mortar.range;
+      if (!los && !lob) continue;
+      let score = d;
+      if (o.id === this.goalTank) score *= 0.5;
+      if (o.carrying === t.id) score *= 0.3;
+      if (o.id === this.targetId) score *= 0.8;
+      if (score < bestScore) {
+        bestScore = score;
+        best = o;
+      }
+    }
+    if (best && best.id !== this.targetId) {
+      this.targetId = best.id;
+      this.reactT = SKILL[t.difficulty].react * this.rng.range(0.7, 1.3);
+    }
+    if (!best) this.targetId = -1;
+    return best;
+  }
+
+  // -------------------------------------------------------------------------------------------------------------------
+
+  private drive(m: Match, t: Tank, target: Tank | null, _dt: number): void {
+    const c = t.control;
+    if (this.goalTank >= 0) {
+      const g = m.tanks[this.goalTank]!;
+      if (g.alive && this.goal) {
+        this.goal.x = g.x;
+        this.goal.y = g.y;
+      }
+    }
+
+    if (t.stuckT > 0.5 && this.reverseT <= 0) {
+      this.reverseT = this.rng.range(0.4, 0.8);
+      this.strafe = this.strafe === 1 ? -1 : 1;
+      this.pathT = 0;
+    }
+    if (this.reverseT > 0) {
+      this.reverseT -= _dt;
+      c.throttle = -1;
+      c.turn = this.strafe;
+      return;
+    }
+
+    // In a fight with a clear view, circle the enemy at a comfortable range instead of following the path.
+    const fighting = target && (this.goalKind === 'hunt' || this.goalKind === 'defend' || this.goalKind === 'roam' || this.goalKind === 'chase');
+    if (target && fighting && lineOfSight(m.arena, t.x, t.y, target.x, target.y)) {
+      const dx = target.x - t.x;
+      const dy = target.y - t.y;
+      const d = Math.hypot(dx, dy);
+      const want = this.preferredRange(t);
+      if (d < want * 1.4 && this.goalKind !== 'chase') {
+        const toward = Math.atan2(dy, dx);
+        const bias = clamp((d - want) / want, -1, 1) * 0.9;
+        const ang = toward + this.strafe * (Math.PI / 2 - bias);
+        const ahead = 70;
+        if (!clearPath(m.arena, t.x, t.y, t.x + Math.cos(ang) * ahead, t.y + Math.sin(ang) * ahead, t.radius * 0.9)) {
+          this.strafe = this.strafe === 1 ? -1 : 1;
+        }
+        steerTo(t, ang, 0.85, true);
+        return;
+      }
+    }
+
+    if (!this.goal) {
+      c.throttle = 0;
+      c.turn = 0;
+      return;
+    }
+
+    const moved = this.pathGoal ? Math.hypot(this.pathGoal.x - this.goal.x, this.pathGoal.y - this.goal.y) : Infinity;
+    if (this.pathT <= 0 || moved > TILE * 2 || this.path.length === 0) {
+      this.pathT = this.rng.range(0.8, 1.4);
+      this.pathGoal = { x: this.goal.x, y: this.goal.y };
+      this.path = findPath(m.arena, t, this.goal) ?? [];
+    }
+    while (this.path.length > 1 && Math.hypot(this.path[0]!.x - t.x, this.path[0]!.y - t.y) < TILE * 0.6) this.path.shift();
+    if (this.path.length === 0) {
+      c.throttle = 0;
+      c.turn = 0;
+      return;
+    }
+    // Look ahead to the farthest waypoint we can drive to in a straight line.
+    let next = this.path[0]!;
+    for (let k = Math.min(this.path.length - 1, 4); k > 0; k--) {
+      const p = this.path[k]!;
+      if (clearPath(m.arena, t.x, t.y, p.x, p.y, t.radius * 0.95)) {
+        next = p;
+        break;
+      }
+    }
+    const last = this.path.length === 1;
+    const dist = Math.hypot(next.x - t.x, next.y - t.y);
+    if (last && dist < 12) {
+      c.throttle = 0;
+      c.turn = 0;
+      return;
+    }
+    steerTo(t, Math.atan2(next.y - t.y, next.x - t.x), last ? clamp(dist / 80, 0.3, 1) : 1, false);
+  }
+
+  private preferredRange(t: Tank): number {
+    switch (t.weapon) {
+      case 'flamer':
+        return 110;
+      case 'tesla':
+        return 150;
+      case 'minigun':
+        return 260;
+      case 'mortar':
+        return 330;
+      case 'railgun':
+        return 420;
+      default:
+        return 300;
+    }
+  }
+
+  // -------------------------------------------------------------------------------------------------------------------
+
+  private chooseWeapon(m: Match, t: Tank, target: Tank, d: number, los: boolean): WeaponId {
+    const has = (w: WeaponId) => t.ammo[w] > 0;
+    if (!los) return has('mortar') ? 'mortar' : 'cannon';
+    if (has('flamer') && d < 150) return 'flamer';
+    if (has('tesla') && d < 190) return 'tesla';
+    if (has('railgun') && d > 220) return 'railgun';
+    if (has('frost') && target.frozenT <= 0 && d < 500) return 'frost';
+    if (has('rockets') && d > 160) return 'rockets';
+    if (has('minigun') && d < 480) return 'minigun';
+    if (has('ricochet')) return 'ricochet';
+    if (has('mortar') && d > 150 && d < WEAPONS.mortar.range && target.speed < 60) return 'mortar';
+    void m;
+    return 'cannon';
+  }
+
+  private aimAndFire(m: Match, t: Tank, target: Tank | null): void {
+    const c = t.control;
+    const skill = SKILL[t.difficulty];
+    c.fire = false;
+
+    // Blocked by a crate: shoot it out of the way.
+    if (t.stuckT > 0.3 || this.reverseT > 0) {
+      const fx = t.x + Math.cos(t.angle) * (t.radius + 20);
+      const fy = t.y + Math.sin(t.angle) * (t.radius + 20);
+      if (tileAt(m.arena, fx, fy) === CRATE) {
+        c.aim = t.angle;
+        c.selectWeapon = 'cannon';
+        c.fire = Math.abs(wrapAngle(t.turret - t.angle)) < 0.2;
+        return;
+      }
+    }
+
+    // Leave mines behind when someone is on our tail, or when running home with a flag.
+    if (t.ammo.mines > 0) {
+      const tail = m.tanks.find((o) => o.alive && o.id !== t.id && Math.hypot(o.x - t.x, o.y - t.y) < 260 && Math.abs(wrapAngle(Math.atan2(o.y - t.y, o.x - t.x) - t.angle)) > 2.2);
+      if (tail && (t.carrying >= 0 || this.rng.chance(0.01))) {
+        c.selectWeapon = 'mines';
+        c.fire = true;
+        return;
+      }
+    }
+
+    if (!target) {
+      // Nothing to shoot: look where we are going.
+      c.aim = Math.atan2(t.vy, t.vx);
+      if (t.speed < 20) c.aim = t.angle;
+      return;
+    }
+
+    const dx = target.x - t.x;
+    const dy = target.y - t.y;
+    const d = Math.hypot(dx, dy);
+    const los = lineOfSight(m.arena, t.x, t.y, target.x, target.y);
+    const weapon = this.chooseWeapon(m, t, target, d, los);
+    if (weapon !== t.weapon) c.selectWeapon = weapon;
+    const w = WEAPONS[t.weapon];
+
+    // Lead the target by the time the shot takes to get there.
+    let ax = target.x;
+    let ay = target.y;
+    if (w.speed > 0) {
+      const time = d / w.speed;
+      ax += target.vx * time * skill.lead;
+      ay += target.vy * time * skill.lead;
+    } else if (t.weapon === 'mortar') {
+      const time = 0.55 + d / 700;
+      ax += target.vx * time * skill.lead;
+      ay += target.vy * time * skill.lead;
+    }
+    const aim = Math.atan2(ay - t.y, ax - t.x) + this.aimErr;
+    c.aim = aim;
+    c.aimDist = Math.hypot(ax - t.x, ay - t.y);
+
+    if (this.reactT > 0) return;
+    const tolerance = t.weapon === 'flamer' || t.weapon === 'minigun' ? 0.25 : t.weapon === 'tesla' ? 0.6 : 0.12;
+    const range = t.weapon === 'mines' ? 0 : w.range * skill.fireRange;
+    const aimed = Math.abs(wrapAngle(t.turret - aim)) < tolerance;
+    // Don't waste a shot into a wall right in front of the turret.
+    const muzzleX = t.x + Math.cos(t.turret) * (t.radius + 14);
+    const muzzleY = t.y + Math.sin(t.turret) * (t.radius + 14);
+    const clear = t.weapon === 'mortar' || !blocksShot(tileAt(m.arena, muzzleX, muzzleY));
+    c.fire = aimed && clear && d < range && (los || t.weapon === 'mortar');
+  }
+}
+
+function nearest<T extends Vec2>(items: T[], from: Vec2, max: number): T | null {
+  let best: T | null = null;
+  let bestD = max;
+  for (const it of items) {
+    const d = Math.hypot(it.x - from.x, it.y - from.y);
+    if (d < bestD) {
+      bestD = d;
+      best = it;
+    }
+  }
+  return best;
+}

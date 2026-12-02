@@ -1,0 +1,259 @@
+# Tank Arena
+
+A top-down **last-tank-standing** battle that runs in the browser. Pick a tank, choose how many tanks fight in the arena, and
+battle the computer: **destroy every enemy, or steal their flags** and bring them home.
+
+No assets, no external services and no runtime dependencies: every tank, arena, effect and sound is drawn and synthesised in code.
+It is built the same way as its sibling [Turbo Mayhem](https://github.com/pietrorosa77/turbo-mayhem).
+
+**Play online: <https://pietrorosa77.github.io/tank-arena/>**
+
+## Contents
+
+- [Features](#features)
+- [Quick start](#quick-start)
+- [How to play](#how-to-play)
+- [Controls](#controls)
+- [Tanks](#tanks)
+- [Weapons](#weapons)
+- [Bonuses](#bonuses)
+- [Arenas](#arenas)
+- [How the program is built](#how-the-program-is-built) (diagrams)
+- [Development](#development)
+
+## Features
+
+- **2 to 8 tanks** in the arena: you against 1 to 7 computer tanks, each with its own base and flag.
+- **Two ways to win a duel**: destroy a tank, or steal its flag and drive it onto your own base. The last tank standing wins.
+- **Six tank models**, each with its own shape, handling, armour and special weapon: a nimble scout, a balanced battle tank, a twin-barrel heavy, a rocket carrier, a dozer-bladed rammer and a hover tank.
+- **Ten weapons** with a turret that turns on its own, independent of the hull: cannon, minigun, homing rockets, flamethrower, ricochet shells, a mortar lobbed over walls, a chain-lightning tesla coil, mines, a piercing railgun and a freezing frost cannon.
+- **Bonuses in the arena**: weapon crates, repair kits, ammo boxes, shields and turbo. Crates can be blown apart and sometimes hide one.
+- **Six arena layouts on six themes** (desert, snow, jungle, city, lava, moon), procedurally generated from a seed: a fortress, a maze, islands joined by bridges, ruins, pillars and a canyon. Every match on a "random" arena is different, and **SAME ARENA** plays one again.
+- **An energy bar over every tank**, with its name, its shield and the flag it carries.
+- **Computer drivers** at three skill levels that hunt, steal flags, chase thieves, defend their base, pick up repairs and weapons, choose the right weapon for the distance, lead moving targets and lob mortars over walls.
+- **Lives**: 1 (destroyed means out), 2, 3 or 5.
+- **Plays on a phone**: twin-stick touch controls (left thumb drives, right thumb aims and fires).
+- **A battle behind the menus**: computer tanks fight on the title screen.
+
+## Quick start
+
+```bash
+npm install
+npm run dev          # http://localhost:5173
+```
+
+To get a standalone build:
+
+```bash
+npm run build        # outputs dist/
+```
+
+`dist/index.html` also works when opened straight from disk (double-click it); no web server is needed. `npm run preview` serves the build locally.
+
+Requires Node 18 or newer to build. Any modern browser can play. Add `?mute` to the address to switch every sound and the music off for that visit.
+
+## How to play
+
+Every tank starts at its **base**, a circle with the tank's **flag** in it. A tank is **out** when:
+
+- it is **destroyed** and has no lives left, or
+- an enemy **steals its flag** and drives it onto the enemy's own base (whatever lives it has left).
+
+The last tank still in the battle wins.
+
+- Drive over an enemy flag to grab it, then drive it onto your base. Carrying a flag slows you down a little.
+- **Flags are locked for the first 12 seconds**, and a flag **cannot be taken while its owner guards it** inside its base circle.
+- A carrier that is destroyed drops the flag. Its owner drives over it to send it home; otherwise it goes home by itself after 20 seconds.
+- Arrows at the edge of the screen point home while you carry a flag, and to whoever has your flag.
+- Every tank (re)starts with a short shield.
+- Mud slows tanks down (not the hover tank), snow and ice make them slide, water, lava and chasms stop tanks but not shots.
+- A battle that nobody wins ends after 10 minutes; the tank with the most lives and armour wins it.
+
+## Controls
+
+| Action | Keyboard and mouse | Touch |
+| --- | --- | --- |
+| Drive forwards / backwards | **W / S** or **↑ / ↓** | Left thumb: the tank heads where you push |
+| Turn the hull | **A / D** or **← / →** | |
+| Aim the turret | **Mouse** (or **J / L** without one) | Right thumb |
+| Fire | **Left click**, **Space** or **K** | Push the right thumb far out |
+| Previous / next weapon | **Q / E** or the **mouse wheel** | **WEAPON** button |
+| Pick a weapon | **1 … 0** | |
+| Pause | **Esc** or **P** | **II** button |
+| Sound on / off | **M** | |
+
+The menus work with the arrow keys, **Enter** and **Esc** as well as the mouse.
+
+## Tanks
+
+| Tank | Character | Special weapon |
+| --- | --- | --- |
+| **Viper** | Light scout: fast and nimble, thin armour | Minigun |
+| **Bulldog** | Balanced battle tank | Ricochet |
+| **Mammoth** | Twin-barrel heavy: slow, very tough | Mortar |
+| **Scorpion** | Rocket carrier with a fast turret | Homing rockets |
+| **Rhino** | Dozer blade that hurts when it rams | Flamethrower |
+| **Phantom** | Hover tank, never slowed by mud | Tesla coil |
+
+The computer tanks take a random model each.
+
+## Weapons
+
+| Weapon | What it does |
+| --- | --- |
+| **Cannon** | Reliable shells. Never runs out. |
+| **Minigun** | A storm of small bullets. |
+| **Homing rockets** | Lock on to the nearest enemy in front of the turret; explode. |
+| **Flamethrower** | Short range; sets tanks on fire. |
+| **Ricochet** | Shells that bounce off walls three times (and can hit you on the way back). |
+| **Mortar** | Lobbed over walls to where you aim (the dashed circle shows where it lands); big blast. |
+| **Tesla coil** | Lightning that jumps from tank to tank. |
+| **Mines** | Dropped behind the tank, armed after a moment; hard for the enemy to see. |
+| **Railgun** | Instant beam that pierces every tank in line. |
+| **Frost cannon** | Freezing orbs that slow the target down. |
+
+Blasts hurt their owner too, at half strength, and set off mines nearby.
+
+## Bonuses
+
+| Bonus | Effect |
+| --- | --- |
+| **Weapon crate** (marked with the weapon) | That weapon with ammunition, or more ammunition for it |
+| **Repair kit** | +60 armour, puts out fire |
+| **Ammo box** | Refills half of every weapon you carry (or gives a new one) |
+| **Shield** | Absorbs 80 damage for 10 seconds |
+| **Turbo** | Faster hull and turret for 7 seconds |
+
+## Arenas
+
+| Arena | Layout | Theme |
+| --- | --- | --- |
+| Desert Fortress | A walled fort with four gates in the middle, bunkers around it | Sand, rock |
+| Frozen Maze | Corridors between walls on a grid; slippery | Snow, ice |
+| Jungle Islands | Islands in a river, joined by bridges | Grass, hedges |
+| Urban Rubble | Ruined buildings and piles of crates | Streets, concrete |
+| Lava Pillars | Rows of pillars and lava pools | Basalt, lava |
+| Moon Canyon | A winding chasm with bridges, rocky outcrops | Moon dust, craters |
+
+**Random** picks any layout on any theme. The arena grows with the number of tanks. The generator always makes sure that every base can be reached from every other (it carves a way through walls or lays a bridge when it must).
+
+## How the program is built
+
+The game is a TypeScript program built with Vite. It has **no runtime dependencies**: the browser's own Canvas 2D, Web Audio and storage APIs do all the work. As in Turbo Mayhem, the code is split into four folders, and the dependencies between them only go one way:
+
+- **`src/game`** is the simulation. It knows nothing about the browser (it only borrows the pure helpers `math.ts` and `rng.ts` from `core`), so whole battles run in the unit tests.
+- **`src/core`** wraps the browser: keys, mouse, touch, sound, saving.
+- **`src/render`** draws a `Match` on a canvas. It reads the simulation and never changes it.
+- **`src/ui`** holds the menus and the `App` controller that ties everything together.
+
+### The layers
+
+```mermaid
+flowchart TB
+    UI["<b>src/ui</b><br/>the App controller and the screens:<br/>title, setup, help, settings, pause, results"]
+    REN["<b>src/render</b><br/>MatchView, arena canvas, tank art,<br/>effects, HUD"]
+    CORE["<b>src/core</b><br/>keyboard and mouse, touch sticks, audio, settings"]
+    GAME["<b>src/game</b><br/>Match, tanks, weapons, flags, pickups,<br/>AI, arena generator, game data"]
+    WEB["<b>The browser</b><br/>keyboard, mouse, touch, Canvas 2D, DOM,<br/>Web Audio, localStorage"]
+
+    UI --> REN
+    UI --> CORE
+    UI --> GAME
+    REN --> GAME
+    REN --> CORE
+    CORE --> GAME
+    CORE --> WEB
+    REN --> WEB
+    UI --> WEB
+```
+
+### The files
+
+| File | What it holds |
+| --- | --- |
+| `game/data.ts` | Tank models, weapons, bonuses, themes, arena presets |
+| `game/arena.ts` | The arena generator (six layouts), collisions, line of sight, A* path finding |
+| `game/tank.ts` | A tank: movement, turret, armour, weapons carried; `steerTo` for drivers |
+| `game/match.ts` | A battle: one fixed step of the simulation, weapons, flags, bonuses, the rules |
+| `game/ai.ts` | The computer driver of a tank |
+| `core/input.ts`, `core/touch.ts` | Keyboard and mouse; twin-stick touch controls |
+| `core/audio.ts` | Synthesised sound effects and the music sequencer |
+| `core/storage.ts` | Settings and the last setup, in localStorage |
+| `render/arenaArt.ts` | The arena painted once into an off-screen canvas, plus scorch marks and track prints |
+| `render/tankArt.ts` | The six tank models and the flags |
+| `render/view.ts` | `MatchView`: camera, events into effects, sounds and messages, the world |
+| `render/hud.ts` | Armour, weapons, the roster, the minimap, messages, arrows, touch sticks |
+| `render/effects.ts` | Particles, explosions, beams, screen shake |
+| `ui/app.ts` | The loop, the screens, the match being played |
+
+### The screens
+
+```mermaid
+stateDiagram-v2
+    [*] --> Title
+    Title --> Setup: PLAY
+    Title --> Battle: QUICK REMATCH
+    Setup --> Battle: START BATTLE
+    Setup --> Title: BACK
+    Battle --> Paused: Esc or P
+    Paused --> Battle: RESUME or RESTART BATTLE
+    Paused --> Title: QUIT TO MENU
+    Battle --> Results: one tank left, or you are out
+    Results --> Battle: REMATCH (new arena) or SAME ARENA
+    Results --> Setup: CHANGE SETUP
+    Results --> Title: MAIN MENU
+    note right of Title: HOW TO PLAY and SETTINGS open on top of the title screen and of the pause menu
+```
+
+The menus sit on top of an *attract mode*: a battle among six computer tanks that runs on the canvas behind them.
+
+### What happens in a frame
+
+`App.frame` runs once per display refresh. The simulation advances in fixed steps of 1/120 s (at most 8 per frame), so it behaves the same on a 60 Hz and a 144 Hz screen.
+
+```mermaid
+sequenceDiagram
+    participant B as Browser (requestAnimationFrame)
+    participant A as App.frame
+    participant M as Match (simulation)
+    participant V as MatchView
+    participant C as Canvas
+
+    B->>A: frame(now)
+    A->>A: feedControls: keys, mouse and touch into the player's TankControl
+    loop fixed steps of 1/120 s
+        A->>M: step()
+    end
+    A->>V: update(dt)
+    V->>M: drainEvents(): shots, hits, blasts, flags, bonuses, kills
+    V->>V: effects, sounds, messages, track prints, camera
+    A->>V: render(ctx, w, h)
+    V->>C: arena canvas, bases, mines, bonuses, tanks, flags, shots, effects, energy bars
+    V->>C: HUD
+    A->>A: results screen 2 s after the battle is over
+```
+
+One simulation step (`Match.step`) does this, in order:
+
+```mermaid
+flowchart TB
+    A["TankAI.update for every computer tank, then weapon switching"] --> B["Tank.integrate: hull, grip (ice), mud, turbo, frost, turret; then pushed out of walls"]
+    B --> C["burning, tank against tank (ramming damage)"]
+    C --> D["fire: shells, bullets, rockets, flames, mortar, tesla chain, railgun, mines"]
+    D --> E["projectiles: walls, crates, ricochets, hits, blasts"]
+    E --> F["mines, bonuses (spawn and pick up)"]
+    F --> G["flags: steal, carry, drop, return, capture (the owner is out)"]
+    G --> H["respawns, then the end: one tank left, the player out, or the time limit"]
+```
+
+## Development
+
+```bash
+npm test             # the unit tests (vitest)
+npm run typecheck    # tsc
+npm run build        # typecheck and build to dist/
+```
+
+The tests cover the arena generator (every layout, 2 to 8 tanks, many seeds: bases clear, apart and reachable), the rules (flag lock and guard, capture, drop and return, lives and respawns, shields, bonuses, ammunition, weapon switching) and whole battles among computer tanks on every arena.
+
+`.github/workflows/pages.yml` tests, builds and publishes the game to GitHub Pages on every push to `main`, like Turbo Mayhem.

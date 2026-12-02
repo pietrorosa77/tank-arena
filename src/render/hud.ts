@@ -1,0 +1,389 @@
+import { clamp } from '../core/math';
+import { STICK_RADIUS, TouchControls } from '../core/touch';
+import { FLAG_LOCK_TIME, WEAPON_ORDER, WEAPONS } from '../game/data';
+import type { Tank } from '../game/tank';
+import { drawArenaMap } from './arenaArt';
+import { healthColor, rgba } from './color';
+import type { AimInfo, MatchView } from './view';
+
+const FONT = '"Segoe UI", system-ui, sans-serif';
+
+interface MiniCache {
+  canvas: HTMLCanvasElement;
+  t: number;
+}
+const minis = new WeakMap<MatchView, MiniCache>();
+
+export function drawHud(ctx: CanvasRenderingContext2D, view: MatchView, w: number, h: number, aim: AimInfo): void {
+  const m = view.match;
+  const me = view.human;
+  // Everything shrinks on a small screen, down to a phone held sideways.
+  const ui = clamp(Math.min(w / 1150, h / 720), 0.55, 1);
+  const compact = w < 760;
+
+  if (me) {
+    drawPlayerPanel(ctx, me, 8, 8, ui);
+    drawWeaponBar(ctx, me, w, h, ui, !!aim.touch?.active);
+    drawArrows(ctx, view, w, h);
+  }
+  drawRoster(ctx, view, w, ui, compact);
+  drawMinimap(ctx, view, w, h);
+  drawMessages(ctx, view, w, ui, 8 + 74 * ui + 22 * ui);
+
+  // Clock.
+  const secs = Math.floor(m.time);
+  ctx.font = `bold ${14 * ui}px ${FONT}`;
+  ctx.textAlign = 'center';
+  ctx.fillStyle = 'rgba(255,255,255,0.75)';
+  ctx.fillText(`${Math.floor(secs / 60)}:${String(secs % 60).padStart(2, '0')}`, w / 2, 20 * ui + (aim.touch?.active ? 34 : 0));
+  if (m.time < FLAG_LOCK_TIME) {
+    ctx.font = `bold ${13 * ui}px ${FONT}`;
+    ctx.fillStyle = '#ffd23f';
+    ctx.fillText(`FLAGS UNLOCK IN ${Math.ceil(FLAG_LOCK_TIME - m.time)}`, w / 2, 38 * ui + (aim.touch?.active ? 34 : 0));
+  }
+
+  if (me && !me.alive && !me.out && !m.over) {
+    banner(ctx, w, h, `Respawning in ${Math.ceil(me.respawnT)}…`, `${me.lives} ${me.lives === 1 ? 'life' : 'lives'} left`);
+  }
+  if (aim.touch?.active) drawTouch(ctx, aim.touch, w, h);
+}
+
+function banner(ctx: CanvasRenderingContext2D, w: number, h: number, title: string, sub: string): void {
+  ctx.fillStyle = 'rgba(0,0,0,0.5)';
+  ctx.fillRect(0, h / 2 - 50, w, 100);
+  ctx.textAlign = 'center';
+  ctx.fillStyle = '#fff';
+  ctx.font = `bold 34px ${FONT}`;
+  ctx.fillText(title, w / 2, h / 2);
+  ctx.font = `16px ${FONT}`;
+  ctx.fillStyle = 'rgba(255,255,255,0.75)';
+  ctx.fillText(sub, w / 2, h / 2 + 28);
+}
+
+function panel(ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h: number): void {
+  ctx.fillStyle = 'rgba(10,13,22,0.72)';
+  ctx.strokeStyle = 'rgba(255,255,255,0.12)';
+  ctx.lineWidth = 1;
+  ctx.beginPath();
+  ctx.roundRect(x, y, w, h, 8);
+  ctx.fill();
+  ctx.stroke();
+}
+
+function drawPlayerPanel(ctx: CanvasRenderingContext2D, t: Tank, x: number, y: number, ui: number): void {
+  const pw = 250 * ui;
+  const ph = 74 * ui;
+  panel(ctx, x, y, pw, ph);
+  ctx.textAlign = 'left';
+  ctx.font = `bold ${15 * ui}px ${FONT}`;
+  ctx.fillStyle = t.color;
+  ctx.fillText(t.name, x + 12 * ui, y + 21 * ui);
+  ctx.font = `${12 * ui}px ${FONT}`;
+  ctx.fillStyle = 'rgba(255,255,255,0.6)';
+  ctx.fillText(t.model.name, x + 12 * ui + ctx.measureText(t.name).width * 1.25 + 6, y + 21 * ui);
+
+  // Lives as small tank pips.
+  for (let k = 0; k < t.lives; k++) {
+    ctx.fillStyle = t.color;
+    ctx.fillRect(x + pw - 16 * ui - k * 12 * ui, y + 11 * ui, 8 * ui, 10 * ui);
+  }
+
+  const bx = x + 12 * ui;
+  const by = y + 31 * ui;
+  const bw = pw - 24 * ui;
+  const bh = 14 * ui;
+  const f = clamp(t.armour / t.maxArmour, 0, 1);
+  ctx.fillStyle = '#2a0c0c';
+  ctx.fillRect(bx, by, bw, bh);
+  ctx.fillStyle = healthColor(f);
+  ctx.fillRect(bx, by, bw * f, bh);
+  if (t.shield > 0) {
+    ctx.fillStyle = 'rgba(55,212,255,0.85)';
+    ctx.fillRect(bx, by - 4 * ui, (bw * t.shield) / 80, 3 * ui);
+  }
+  ctx.font = `bold ${11 * ui}px ${FONT}`;
+  ctx.fillStyle = '#081008';
+  ctx.fillText(`ARMOUR ${Math.ceil(Math.max(0, t.armour))} / ${t.maxArmour}`, bx + 6, by + bh - 3 * ui);
+
+  // Status effects.
+  const status: [string, string][] = [];
+  if (t.carrying >= 0) status.push(['FLAG', '#ffd23f']);
+  if (t.shieldT > 0) status.push([`SHIELD ${Math.ceil(t.shieldT)}`, '#37d4ff']);
+  if (t.boostT > 0) status.push([`TURBO ${Math.ceil(t.boostT)}`, '#ff7a1a']);
+  if (t.frozenT > 0) status.push(['FROZEN', '#a8e8ff']);
+  if (t.burnT > 0) status.push(['BURNING', '#ff5a1f']);
+  if (t.onMud && t.model.id !== 'phantom') status.push(['MUD', '#b38d4b']);
+  let sx = bx;
+  ctx.font = `bold ${10 * ui}px ${FONT}`;
+  for (const [label, color] of status) {
+    const tw = ctx.measureText(label).width + 10;
+    ctx.fillStyle = rgba(color, 0.2);
+    ctx.fillRect(sx, by + bh + 6 * ui, tw, 15 * ui);
+    ctx.fillStyle = color;
+    ctx.fillText(label, sx + 5, by + bh + 17 * ui);
+    sx += tw + 4;
+  }
+}
+
+function drawWeaponBar(ctx: CanvasRenderingContext2D, t: Tank, w: number, h: number, ui: number, touch: boolean): void {
+  // The bar takes at most the middle 56% of the width, leaving the corners to the minimap and the touch buttons.
+  const slot = clamp((w * 0.56) / WEAPON_ORDER.length - 4, 24, 54);
+  const gap = 4;
+  const total = WEAPON_ORDER.length * (slot + gap) - gap;
+  const x0 = w / 2 - total / 2;
+  const y0 = h - slot - (touch ? 14 : 10);
+  WEAPON_ORDER.forEach((id, i) => {
+    const def = WEAPONS[id];
+    const ammo = t.ammo[id];
+    const owned = ammo > 0;
+    const x = x0 + i * (slot + gap);
+    const sel = t.weapon === id;
+    ctx.fillStyle = sel ? 'rgba(255,255,255,0.18)' : 'rgba(10,13,22,0.72)';
+    ctx.strokeStyle = sel ? def.color : 'rgba(255,255,255,0.12)';
+    ctx.lineWidth = sel ? 2.5 : 1;
+    ctx.beginPath();
+    ctx.roundRect(x, y0, slot, slot, 6);
+    ctx.fill();
+    ctx.stroke();
+    ctx.globalAlpha = owned ? 1 : 0.28;
+    ctx.textAlign = 'center';
+    ctx.font = `bold ${Math.max(8, slot * 0.23)}px ${FONT}`;
+    ctx.fillStyle = def.color;
+    ctx.fillText(def.short, x + slot / 2, y0 + slot * 0.45);
+    ctx.font = `${Math.max(8, slot * 0.21)}px ${FONT}`;
+    ctx.fillStyle = '#fff';
+    ctx.fillText(ammo === Infinity ? '∞' : String(Math.max(0, Math.floor(ammo))), x + slot / 2, y0 + slot * 0.82);
+    if (!touch && slot >= 34) {
+      ctx.textAlign = 'left';
+      ctx.font = `${9 * ui}px ${FONT}`;
+      ctx.fillStyle = 'rgba(255,255,255,0.45)';
+      ctx.fillText(String((i + 1) % 10), x + 4, y0 + 11 * ui);
+    }
+    ctx.globalAlpha = 1;
+  });
+  // The name of the weapon in the turret.
+  ctx.textAlign = 'center';
+  ctx.font = `bold ${13 * ui}px ${FONT}`;
+  ctx.fillStyle = WEAPONS[t.weapon].color;
+  ctx.fillText(WEAPONS[t.weapon].name.toUpperCase(), w / 2, y0 - 8);
+}
+
+function drawRoster(ctx: CanvasRenderingContext2D, view: MatchView, w: number, ui: number, compact: boolean): void {
+  const m = view.match;
+  // Compact: no names, just the colour, the armour and the flag.
+  const rw = (compact ? 120 : 210) * ui;
+  const barX = compact ? 24 : 104;
+  const rh = 22 * ui;
+  const x = w - rw - 8;
+  const y = 8;
+  panel(ctx, x, y, rw, rh * m.tanks.length + 10);
+  m.tanks.forEach((t, i) => {
+    const ry = y + 5 + i * rh;
+    ctx.globalAlpha = t.out ? 0.4 : 1;
+    ctx.fillStyle = t.color;
+    ctx.fillRect(x + 8, ry + 5 * ui, 10 * ui, 12 * ui);
+    ctx.textAlign = 'left';
+    ctx.font = `${t.human ? 'bold ' : ''}${12 * ui}px ${FONT}`;
+    ctx.fillStyle = '#fff';
+    if (!compact) ctx.fillText(t.name.slice(0, 10), x + 24 * ui, ry + 15 * ui);
+    if (t.out) {
+      ctx.fillStyle = '#ff6b6b';
+      ctx.font = `bold ${11 * ui}px ${FONT}`;
+      ctx.fillText('OUT', x + (barX + 8) * ui, ry + 15 * ui);
+    } else {
+      const f = clamp(t.armour / t.maxArmour, 0, 1);
+      ctx.fillStyle = '#2a0c0c';
+      ctx.fillRect(x + barX * ui, ry + 8 * ui, 54 * ui, 6 * ui);
+      ctx.fillStyle = t.alive ? healthColor(f) : '#555';
+      ctx.fillRect(x + barX * ui, ry + 8 * ui, 54 * ui * (t.alive ? f : 0), 6 * ui);
+      if (t.lives > 1) {
+        ctx.fillStyle = 'rgba(255,255,255,0.6)';
+        ctx.font = `${10 * ui}px ${FONT}`;
+        ctx.fillText(`×${t.lives}`, x + (barX + 56) * ui, ry + 15 * ui);
+      }
+    }
+    // Flag status.
+    const f = m.flags[t.id]!;
+    const fx = x + rw - 22 * ui;
+    if (f.state !== 'gone') {
+      ctx.fillStyle = f.state === 'home' ? t.color : '#ff4d4d';
+      ctx.fillRect(fx, ry + 4 * ui, 1.5, 14 * ui);
+      ctx.beginPath();
+      ctx.moveTo(fx + 1.5, ry + 4 * ui);
+      ctx.lineTo(fx + 12 * ui, ry + 8 * ui);
+      ctx.lineTo(fx + 1.5, ry + 12 * ui);
+      ctx.fill();
+      if (f.state !== 'home') {
+        ctx.font = `bold ${11 * ui}px ${FONT}`;
+        ctx.fillStyle = f.state === 'carried' ? '#ff4d4d' : '#ffb36b';
+        ctx.fillText(f.state === 'carried' ? '!' : '?', fx - 10 * ui, ry + 15 * ui);
+      }
+    }
+    ctx.globalAlpha = 1;
+  });
+}
+
+function drawMinimap(ctx: CanvasRenderingContext2D, view: MatchView, w: number, h: number): void {
+  const m = view.match;
+  const a = m.arena;
+  const mw = clamp(w * 0.19, 80, 190);
+  const mh = (mw * a.h) / a.w;
+  const x = w - mw - 8;
+  // On a narrow screen the weapon bar needs the whole bottom: the map goes above it.
+  const y = h - mh - (w < 760 ? 64 : 8);
+  let cache = minis.get(view);
+  if (!cache || view.time - cache.t > 1.5) {
+    const c = cache?.canvas ?? document.createElement('canvas');
+    c.width = a.cols * 4;
+    c.height = a.rows * 4;
+    drawArenaMap(c.getContext('2d')!, a, 0, 0, c.width, c.height);
+    cache = { canvas: c, t: view.time };
+    minis.set(view, cache);
+  }
+  ctx.globalAlpha = 0.9;
+  ctx.drawImage(cache.canvas, x, y, mw, mh);
+  ctx.globalAlpha = 1;
+  ctx.strokeStyle = 'rgba(255,255,255,0.35)';
+  ctx.lineWidth = 1;
+  ctx.strokeRect(x, y, mw, mh);
+  const sx = mw / a.w;
+  const sy = mh / a.h;
+  for (const p of m.pickups) {
+    ctx.fillStyle = '#ffd23f';
+    ctx.fillRect(x + p.x * sx - 1.5, y + p.y * sy - 1.5, 3, 3);
+  }
+  for (const f of m.flags) {
+    if (f.state === 'gone') continue;
+    ctx.fillStyle = m.tanks[f.team]!.color;
+    ctx.strokeStyle = '#fff';
+    const fx = x + f.x * sx;
+    const fy = y + f.y * sy;
+    ctx.beginPath();
+    ctx.moveTo(fx, fy - 7);
+    ctx.lineTo(fx + 7, fy - 4.5);
+    ctx.lineTo(fx, fy - 2);
+    ctx.closePath();
+    ctx.fill();
+    ctx.fillRect(fx - 0.5, fy - 7, 1.2, 8);
+  }
+  for (const t of m.tanks) {
+    if (!t.alive) continue;
+    const tx = x + t.x * sx;
+    const ty = y + t.y * sy;
+    ctx.fillStyle = t.color;
+    ctx.beginPath();
+    ctx.arc(tx, ty, t.human ? 4.5 : 3.5, 0, Math.PI * 2);
+    ctx.fill();
+    if (t.human) {
+      ctx.strokeStyle = '#fff';
+      ctx.lineWidth = 1.5;
+      ctx.stroke();
+    }
+  }
+  // The visible part of the arena.
+  const tl = view.screenToWorld(0, 0);
+  const br = view.screenToWorld(w, h);
+  ctx.strokeStyle = 'rgba(255,255,255,0.5)';
+  ctx.strokeRect(x + clamp(tl.x, 0, a.w) * sx, y + clamp(tl.y, 0, a.h) * sy, (clamp(br.x, 0, a.w) - clamp(tl.x, 0, a.w)) * sx, (clamp(br.y, 0, a.h) - clamp(tl.y, 0, a.h)) * sy);
+}
+
+function drawMessages(ctx: CanvasRenderingContext2D, view: MatchView, w: number, ui: number, top: number): void {
+  ctx.textAlign = 'center';
+  view.messages.forEach((msg, i) => {
+    const y = top + i * 24 * ui;
+    ctx.globalAlpha = clamp(msg.t, 0, 1);
+    ctx.font = `bold ${(i === 0 ? 18 : 15) * ui}px ${FONT}`;
+    ctx.lineWidth = 4;
+    ctx.strokeStyle = 'rgba(0,0,0,0.75)';
+    ctx.strokeText(msg.text, w / 2, y);
+    ctx.fillStyle = msg.color;
+    ctx.fillText(msg.text, w / 2, y);
+  });
+  ctx.globalAlpha = 1;
+}
+
+/** Arrows on the edge of the screen: home while carrying a flag, and towards whoever has your flag. */
+function drawArrows(ctx: CanvasRenderingContext2D, view: MatchView, w: number, h: number): void {
+  const m = view.match;
+  const me = view.human!;
+  if (!me.alive) return;
+  const targets: { x: number; y: number; color: string; label: string }[] = [];
+  if (me.carrying >= 0) {
+    const b = m.baseOf(me.id);
+    targets.push({ x: b.x, y: b.y, color: '#ffd23f', label: 'HOME' });
+  }
+  const mine = m.flags[me.id]!;
+  if (mine.state === 'carried' || mine.state === 'dropped') targets.push({ x: mine.x, y: mine.y, color: '#ff4d4d', label: 'YOUR FLAG' });
+  for (const t of targets) {
+    const s = view.worldToScreen(t.x, t.y);
+    if (s.x > 30 && s.x < w - 30 && s.y > 30 && s.y < h - 30) continue;
+    const ang = Math.atan2(s.y - h / 2, s.x - w / 2);
+    const k = Math.min((w / 2 - 50) / Math.abs(Math.cos(ang) || 1e-6), (h / 2 - 50) / Math.abs(Math.sin(ang) || 1e-6));
+    const ax = w / 2 + Math.cos(ang) * k;
+    const ay = h / 2 + Math.sin(ang) * k;
+    const pulse = 0.7 + 0.3 * Math.sin(view.time * 8);
+    ctx.save();
+    ctx.translate(ax, ay);
+    ctx.rotate(ang);
+    ctx.globalAlpha = pulse;
+    ctx.fillStyle = t.color;
+    ctx.beginPath();
+    ctx.moveTo(18, 0);
+    ctx.lineTo(-8, -12);
+    ctx.lineTo(-3, 0);
+    ctx.lineTo(-8, 12);
+    ctx.closePath();
+    ctx.fill();
+    ctx.restore();
+    ctx.globalAlpha = 1;
+    ctx.font = `bold 11px ${FONT}`;
+    ctx.textAlign = 'center';
+    ctx.fillStyle = t.color;
+    ctx.fillText(t.label, ax - Math.cos(ang) * 28, ay - Math.sin(ang) * 28 + 4);
+  }
+}
+
+function drawTouch(ctx: CanvasRenderingContext2D, touch: TouchControls, w: number, h: number): void {
+  const draw = (s: TouchControls['move'], color: string, hint: string, hx: number) => {
+    if (s) {
+      ctx.strokeStyle = rgba(color, 0.5);
+      ctx.lineWidth = 3;
+      ctx.beginPath();
+      ctx.arc(s.ox, s.oy, STICK_RADIUS, 0, Math.PI * 2);
+      ctx.stroke();
+      const r = TouchControls.read(s)!;
+      ctx.fillStyle = rgba(color, 0.6);
+      ctx.beginPath();
+      ctx.arc(s.ox + Math.cos(r.angle) * r.amount * STICK_RADIUS, s.oy + Math.sin(r.angle) * r.amount * STICK_RADIUS, 24, 0, Math.PI * 2);
+      ctx.fill();
+    } else {
+      ctx.fillStyle = 'rgba(255,255,255,0.25)';
+      ctx.font = `12px ${FONT}`;
+      ctx.textAlign = 'center';
+      ctx.fillText(hint, hx, h - 110);
+    }
+  };
+  draw(touch.move, '#ffffff', 'drag here to drive', w * 0.2);
+  draw(touch.aim, '#ff7a1a', 'drag here to aim and fire', w * 0.8);
+  const wb = touch.weaponButton(w, h);
+  ctx.fillStyle = 'rgba(10,13,22,0.7)';
+  ctx.strokeStyle = 'rgba(255,255,255,0.5)';
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.arc(wb.x, wb.y, wb.r, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.stroke();
+  ctx.fillStyle = '#fff';
+  ctx.font = `bold 12px ${FONT}`;
+  ctx.textAlign = 'center';
+  ctx.fillText('WEAPON', wb.x, wb.y + 4);
+  const pb = touch.pauseButton(w);
+  ctx.fillStyle = 'rgba(10,13,22,0.7)';
+  ctx.beginPath();
+  ctx.arc(pb.x, pb.y, pb.r, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.stroke();
+  ctx.fillStyle = '#fff';
+  ctx.fillRect(pb.x - 7, pb.y - 8, 5, 16);
+  ctx.fillRect(pb.x + 2, pb.y - 8, 5, 16);
+}
