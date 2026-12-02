@@ -11,7 +11,7 @@ import { Effects } from './effects';
 import { drawPlayerHud, drawSharedHud } from './hud';
 import { splitLayout, viewScale, type Rect } from './layout';
 import { NightLayer } from './night';
-import { drawDefenceLabels, drawDefencesAir, drawDefencesGround } from './defenceArt';
+import { drawDefenceLabels, drawDefencesAir, drawDefencesGround, KEY_COLOR } from './defenceArt';
 import { drawFlag, drawTank } from './tankArt';
 
 export interface Message {
@@ -257,14 +257,14 @@ export class MatchView {
         this.sound('zap', e.x, e.y);
         break;
       }
-      case 'pop':
-        this.fx.sparks(e.x, e.y, m.tanks[e.team]!.color, 14, 220);
-        this.fx.debris(e.x, e.y, m.tanks[e.team]!.color, 6);
-        this.sound('pop', e.x, e.y);
+      case 'key':
+        if (e.action === 'revealed' || e.action === 'dropped') {
+          this.fx.sparks(e.x, e.y, KEY_COLOR, 12, 160);
+          this.sound('pickup', e.x, e.y);
+        } else if (e.action === 'picked' || e.action === 'inserted') this.audio?.play('select');
         break;
       case 'chicken':
-        this.fx.debris(e.x, e.y, '#ffffff', 18);
-        this.fx.debris(e.x, e.y, '#ffcc33', 4);
+        this.fx.sparks(e.x, e.y, KEY_COLOR, 8, 120);
         this.sound('cluck', e.x, e.y);
         break;
       case 'bumper':
@@ -319,8 +319,8 @@ export class MatchView {
       }
       case 'fence': {
         const owner = m.tanks[e.team]!;
-        if (e.up) c.say(e.team === me ? 'Your electric fence is back up' : `${owner.name}'s fence is back up: new task`, e.team === me ? '#5dff9a' : '#c8cede');
-        else c.say(e.team === me ? 'Your electric fence is DOWN!' : `${owner.name}'s fence is down for 45 s`, e.team === me ? '#ff6b6b' : owner.color);
+        if (e.up) c.say(e.team === me ? 'Your electric fence is back up' : `${owner.name}'s fence is back up`, e.team === me ? '#5dff9a' : '#c8cede');
+        else c.say(e.team === me ? 'Your base is breached!' : `${owner.name}'s base is breached. Grab the flag!`, e.team === me ? '#ff6b6b' : owner.color);
         break;
       }
       case 'shield': {
@@ -336,11 +336,27 @@ export class MatchView {
         else if (e.team === me) c.say(`${m.tanks[e.tank]!.name} fried on your ${what}`, '#5dff9a');
         break;
       }
-      case 'pop':
-        if (e.by === me) c.say(e.left ? `Balloon popped: ${e.left} left` : `All balloons popped!`, m.tanks[e.team]!.color);
+      case 'key':
+        switch (e.action) {
+          case 'revealed':
+            c.say('The raid key was found! Check the minimap.', KEY_COLOR);
+            break;
+          case 'dropped':
+            c.say('The raid key was dropped!', KEY_COLOR);
+            break;
+          case 'picked':
+            c.say(e.tank === me ? 'Key collected! Drive over an enemy lock.' : `${this.name(e.tank, me)} has the raid key.`, KEY_COLOR);
+            break;
+          case 'inserted':
+            c.say(e.team === me ? 'Your generators are exposed!' : `Key inserted at ${m.tanks[e.team]!.name}'s lock. Shoot both generators!`, KEY_COLOR);
+            break;
+          case 'reset':
+            c.say(e.hidden ? 'The key is hidden in a cache again.' : 'The key is back on the ground.', KEY_COLOR);
+            break;
+        }
         break;
       case 'chicken':
-        if (e.by === me) c.say(`You ran over ${m.tanks[e.team]!.name}'s chicken!`, '#ffd23f');
+        if (e.tank === me) c.say('Chicken rescued! Turbo bonus.', KEY_COLOR);
         break;
       case 'generator':
         if (e.by === me) c.say(e.left ? `Generator destroyed: ${e.left} left` : 'Both generators down!', '#6fe6ff');

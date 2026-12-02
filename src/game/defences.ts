@@ -1,38 +1,31 @@
 import { clamp, type Vec2 } from '../core/math';
 import type { Rng } from '../core/rng';
-import { blocksTank, FLOOR, MUD, TILE, type Arena } from './arena';
-
-/**
- * Base defences. Every base is ringed by an electric fence and its flag sits under a magnetic shield:
- *
- * - The **fence** kills an enemy tank that touches it from outside (a tank already inside can always drive out; the owner passes
- *   freely). It goes down for FENCE_DOWN_TIME once the base's **task** is done out in the arena: pop its three balloons, or run
- *   over its chicken. Then it comes back up with a new task.
- * - The **shield** kills an enemy tank that touches it. It goes down for KILL_SHIELD_TIME when the owner is destroyed, and for
- *   SHIELD_DOWN_TIME when both of the base's **generators** are destroyed (they are then rebuilt).
- *
- * So a flag can only be stolen with the fence and the shield both down. Bumpers around the arena bounce tanks and shots.
- */
+import { blocksTank, connectRaidApproaches, CRATE, CRATE_HP, FLOOR, MUD, TILE, tileCentre, WALL, type Arena } from './arena';
 
 export const FENCE_DOWN_TIME = 45;
-export const SHIELD_DOWN_TIME = 45;
+export const KEY_LOCK_TIME = 30;
 export const KILL_SHIELD_TIME = 30;
 export const SHIELD_R = 36;
 export const GEN_R = 14;
 export const GEN_HP = 70;
-export const BALLOON_R = 13;
-export const BALLOONS = 3;
+export const LOCK_R = 18;
+export const KEY_R = 13;
 export const CHICKEN_R = 9;
+export const CHICKEN_BOOST_TIME = 7;
 export const BUMPER_R = 22;
 
-export type Task = 'balloons' | 'chicken';
+const DIRECTIONS = [[1, 0], [0, 1], [-1, 0], [0, -1]] as const;
 
-export interface Balloon {
-  x: number;
-  y: number;
-  alive: boolean;
-  phase: number;
+export interface KeyCache extends Vec2 {
+  tile: number;
+  approach: Vec2;
 }
+
+export type RaidKey =
+  | { state: 'hidden'; tile: number }
+  | ({ state: 'loose' } & Vec2)
+  | { state: 'carried'; tank: number }
+  | { state: 'inserted'; team: number; by: number; expiresAt: number };
 
 export interface Chicken {
   x: number;
@@ -59,11 +52,10 @@ export interface Defence {
   fenceUp: boolean;
   /** Seconds until a fence that is down comes back up. */
   fenceT: number;
-  task: Task;
-  balloons: Balloon[];
-  chicken: Chicken | null;
+  /** Key reader outside the fence, with a clear firing lane to both generators. */
+  lock: Vec2;
   gens: Generator[];
-  /** Seconds the shield stays down (0: up, while the flag is home). */
+  /** Seconds of shield downtime due to the owner's tank being destroyed. */
   shieldT: number;
 }
 
@@ -86,8 +78,8 @@ export function ringRadius(a: Arena): number {
   return clamp(min * 0.42, TILE * 2.8, TILE * 4.6);
 }
 
-/** Open tile centres that tanks can reach, outside every fence. */
-function openSpots(a: Arena, ringR: number, margin: number, roomy: boolean): Vec2[] {
+/** Open tile centres in the shared part of the arena. */
+function openSpots(a: Arena, ground: Uint8Array, roomy: boolean): Vec2[] {
   const out: Vec2[] = [];
   const open = (c: number, r: number) => {
     if (c < 0 || r < 0 || c >= a.cols || r >= a.rows) return false;
@@ -97,39 +89,102 @@ function openSpots(a: Arena, ringR: number, margin: number, roomy: boolean): Vec
   for (let r = 1; r < a.rows - 1; r++) {
     for (let c = 1; c < a.cols - 1; c++) {
       const i = r * a.cols + c;
-      if (!a.reach[i] || !open(c, r)) continue;
+      if (!ground[i] || (roomy && !open(c, r))) continue;
       // A bumper needs open ground two tiles all around, so that it never stands in a corridor.
       if (roomy) {
         let ok = true;
         for (let dr = -2; dr <= 2 && ok; dr++) for (let dc = -2; dc <= 2 && ok; dc++) if (!open(c + dc, r + dr)) ok = false;
         if (!ok) continue;
       }
-      const x = (c + 0.5) * TILE;
-      const y = (r + 0.5) * TILE;
-      if (a.bases.some((b) => Math.hypot(b.x - x, b.y - y) < ringR + margin)) continue;
-      out.push({ x, y });
+      out.push(tileCentre(a, i));
     }
   }
   return out;
 }
 
-/** Picks a spot from `spots` at least `apart` from everything in `taken`, preferring those `near` a point (within `within`). */
-function pick(rng: Rng, spots: Vec2[], taken: Vec2[], apart: number, near?: Vec2, within = Infinity): Vec2 | null {
+/** Picks a spot at least `apart` from everything already placed. */
+function pick<T extends Vec2>(rng: Rng, spots: readonly T[], taken: Vec2[], apart: number): T | null {
   const free = spots.filter((s) => taken.every((t) => Math.hypot(t.x - s.x, t.y - s.y) >= apart));
-  const close = near ? free.filter((s) => Math.hypot(s.x - near.x, s.y - near.y) <= within) : free;
-  const from = close.length ? close : free;
-  if (!from.length) return null;
-  const s = rng.pick(from);
+  if (!free.length) return null;
+  const s = rng.pick(free);
   taken.push(s);
   return s;
 }
 
-/** Where the defences and bumpers of an arena go. The same arena and seed always give the same plan. */
-export function planDefences(a: Arena, rng: Rng): { defences: Defence[]; bumpers: Bumper[] } {
+/** Plan a clear drive to each lock and two distinct shooting lanes to the generators. */
+function placeDefences(a: Arena, avoid: Uint8Array): { defences: Defence[]; drives: Vec2[] } {
   const ringR = ringRadius(a);
-  const taken: Vec2[] = [...a.bases];
-  const neutral = openSpots(a, ringR, TILE * 1.5, false);
-  const roomy = openSpots(a, ringR, TILE * 1.5, true);
+  const outside = (p: Vec2) => a.bases.every((b) => Math.hypot(p.x - b.x, p.y - b.y) >= ringR + TILE);
+  for (let i = 0; i < avoid.length; i++) avoid[i] = +!outside(tileCentre(a, i));
+  const drives: Vec2[] = [];
+  const steps = Math.ceil((ringR + TILE * 1.25) / TILE);
+  const defences = a.bases.map((base, team) => {
+    const at = (dx: number, dy: number, f: number, side = 0): Vec2 => ({
+      x: base.x + (dx * f - dy * side) * TILE,
+      y: base.y + (dy * f + dx * side) * TILE,
+    });
+    const onArena = (p: Vec2) => p.x >= TILE && p.x < a.w - TILE && p.y >= TILE && p.y < a.h - TILE;
+    const choices = DIRECTIONS.map(([dx, dy]) => ({ dx, dy, lock: at(dx, dy, steps) }))
+      .filter(({ lock }) => onArena(lock) && outside(lock))
+      .sort((aDir, bDir) => Math.hypot(aDir.lock.x - a.w / 2, aDir.lock.y - a.h / 2) - Math.hypot(bDir.lock.x - a.w / 2, bDir.lock.y - a.h / 2));
+    const choice = choices[0];
+    if (!choice) throw new Error(`No safe lock location for base ${team + 1}`);
+    const { dx, dy, lock } = choice;
+    for (let f = 2; f <= steps; f++) {
+      for (let side = -1; side <= 1; side++) {
+        const p = at(dx, dy, f, side);
+        if (onArena(p)) drives.push(p);
+      }
+    }
+    const gens: Generator[] = [-1, 1].map((side) => ({ ...at(dx, dy, 2, side), hp: GEN_HP, alive: true }));
+    return { team, base, lock, ringR, fenceUp: true, fenceT: 0, gens, shieldT: 0 };
+  });
+  return { defences, drives };
+}
+
+function placeCaches(a: Arena, rng: Rng, ground: Uint8Array, avoid: Uint8Array, taken: Vec2[]): KeyCache[] {
+  const crates: KeyCache[] = [];
+  const alcoves: KeyCache[] = [];
+  const open: KeyCache[] = [];
+  for (let r = 1; r < a.rows - 1; r++) {
+    for (let c = 1; c < a.cols - 1; c++) {
+      const tile = r * a.cols + c;
+      if (avoid[tile]) continue;
+      const sides = DIRECTIONS.map(([dx, dy]) => (r + dy) * a.cols + c + dx).filter((i) => ground[i]);
+      if (!sides.length) continue;
+      const p: KeyCache = { ...tileCentre(a, tile), tile, approach: tileCentre(a, sides[0]!) };
+      if (a.grid[tile] === CRATE) crates.push(p);
+      else if (a.grid[tile] === WALL) alcoves.push(p);
+      // Avoid installing a new crate in a corridor when there are no existing crates or alcoves.
+      else if (a.grid[tile] === FLOOR && sides.length === 4) open.push(p);
+    }
+  }
+  const selected: KeyCache[] = [];
+  const wanted = Math.min(6, a.bases.length + 2);
+  for (const pool of [crates, alcoves, open]) {
+    while (selected.length < wanted) {
+      const p = pick(rng, pool, taken, TILE * 2.5);
+      if (!p) break;
+      a.grid[p.tile] = CRATE;
+      a.crateHp[p.tile] = CRATE_HP;
+      a.reach[p.tile] = ground[p.tile] = 0;
+      selected.push(p);
+    }
+  }
+  if (!selected.length) throw new Error('No accessible key cache can be placed');
+  return selected;
+}
+
+/** Place the raid objectives and the independent arena bonuses. */
+export function planDefences(a: Arena, rng: Rng, enabled: boolean) {
+  const avoid = new Uint8Array(a.grid.length);
+  const { defences, drives } = enabled ? placeDefences(a, avoid) : { defences: [], drives: [] };
+  const raidGround = enabled ? connectRaidApproaches(a, drives, defences.map((d) => d.lock), avoid) : a.reach;
+  const taken: Vec2[] = [...a.bases, ...defences.map((d) => d.lock)];
+  const keyCaches = enabled ? placeCaches(a, rng, raidGround, avoid, taken) : [];
+  taken.push(...keyCaches.map((c) => c.approach));
+  const neutral = openSpots(a, raidGround, false);
+  const roomy = openSpots(a, raidGround, true);
 
   const bumpers: Bumper[] = [];
   const wanted = 4 + Math.floor(a.bases.length / 2);
@@ -138,43 +193,12 @@ export function planDefences(a: Arena, rng: Rng): { defences: Defence[]; bumpers
     if (s) bumpers.push({ x: s.x, y: s.y, r: BUMPER_R, flash: 0 });
   }
 
-  const defences = a.bases.map((base, team) => {
-    const toCentre = Math.atan2(a.h / 2 - base.y, a.w / 2 - base.x);
-    const gens: Generator[] = [-1.1, 1.1].map((off) => {
-      const ang = toCentre + off;
-      return { x: base.x + Math.cos(ang) * TILE * 2.2, y: base.y + Math.sin(ang) * TILE * 2.2, hp: GEN_HP, alive: true };
-    });
-    const d: Defence = { team, base, ringR, fenceUp: true, fenceT: 0, task: 'balloons', balloons: [], chicken: null, gens, shieldT: 0 };
-    newTask(d, a, rng, neutral, taken);
-    return d;
-  });
-  return { defences, bumpers };
-}
-
-/** Gives a fence a new task: balloons out in the arena, or a chicken, not too far from its base. */
-export function newTask(d: Defence, a: Arena, rng: Rng, spots?: Vec2[], taken: Vec2[] = []): void {
-  const neutral = spots ?? openSpots(a, d.ringR, TILE * 1.5, false);
-  d.task = rng.chance(0.5) ? 'balloons' : 'chicken';
-  d.balloons = [];
-  d.chicken = null;
-  const within = d.ringR + TILE * 9;
-  if (d.task === 'balloons') {
-    for (let k = 0; k < BALLOONS; k++) {
-      const s = pick(rng, neutral, taken, TILE * 3, d.base, within);
-      if (s) d.balloons.push({ x: s.x, y: s.y, alive: true, phase: rng.range(0, Math.PI * 2) });
-    }
-    if (!d.balloons.length) d.task = 'chicken';
+  const chickens: Chicken[] = [];
+  for (let i = 0; i < Math.min(4, a.bases.length); i++) {
+    const s = pick(rng, neutral, taken, TILE * 2);
+    if (s) chickens.push({ ...s, angle: rng.range(0, Math.PI * 2), alive: true, turnT: 0, step: 0 });
   }
-  if (d.task === 'chicken') {
-    const s = pick(rng, neutral, taken, TILE * 2, d.base, within) ?? neutral[0];
-    if (s) d.chicken = { x: s.x, y: s.y, angle: rng.range(0, Math.PI * 2), alive: true, turnT: 0, step: 0 };
-  }
-}
-
-/** Whether a task is done: every balloon popped, or the chicken run over. */
-export function taskDone(d: Defence): boolean {
-  if (d.task === 'balloons') return d.balloons.length > 0 && d.balloons.every((b) => !b.alive);
-  return !!d.chicken && !d.chicken.alive;
+  return { defences, bumpers, chickens, keyCaches, raidGround };
 }
 
 /** Moves a chicken: it pecks about, and runs from tanks that come close. It never enters a fence or a wall. */

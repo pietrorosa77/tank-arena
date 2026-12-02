@@ -1,11 +1,12 @@
 import type { Match } from '../game/match';
-import { BALLOON_R, CHICKEN_R, GEN_HP, GEN_R, SHIELD_R, type Chicken, type Defence } from '../game/defences';
-import { blocksTank, tileAt } from '../game/arena';
+import { CHICKEN_R, GEN_HP, GEN_R, LOCK_R, SHIELD_R, type Chicken, type Defence } from '../game/defences';
+import { blocksTank, CRATE, tileAt } from '../game/arena';
 import { rgba, shade } from './color';
 
 type WorldRect = { x0: number; y0: number; x1: number; y1: number };
 
 const FONT = '"Segoe UI", system-ui, sans-serif';
+export const KEY_COLOR = '#ffd36e';
 
 const near = (x: number, y: number, r: number, v: WorldRect) => x + r > v.x0 && x - r < v.x1 && y + r > v.y0 && y - r < v.y1;
 
@@ -22,7 +23,48 @@ function posts(m: Match, d: Defence): { x: number; y: number; ok: boolean }[] {
   return out;
 }
 
-/** What stands on the ground: bumpers, fences, generators and chickens. */
+/** The key shape, reused in the arena and on the minimap. */
+export function drawKeyIcon(ctx: CanvasRenderingContext2D, x: number, y: number, size: number): void {
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.scale(size, size);
+  ctx.beginPath();
+  ctx.arc(-0.4, 0, 0.3, 0, Math.PI * 2);
+  ctx.moveTo(-0.1, 0);
+  ctx.lineTo(0.65, 0);
+  ctx.lineTo(0.65, 0.28);
+  ctx.moveTo(0.35, 0);
+  ctx.lineTo(0.35, 0.2);
+  ctx.lineCap = 'round';
+  ctx.strokeStyle = '#281808';
+  ctx.lineWidth = 0.38;
+  ctx.stroke();
+  ctx.strokeStyle = KEY_COLOR;
+  ctx.lineWidth = 0.23;
+  ctx.stroke();
+  ctx.restore();
+}
+
+function drawLock(ctx: CanvasRenderingContext2D, d: Defence, color: string, inserted: boolean): void {
+  const { x, y } = d.lock;
+  ctx.fillStyle = '#26232d';
+  ctx.strokeStyle = color;
+  ctx.lineWidth = 3;
+  ctx.beginPath();
+  ctx.roundRect(x - LOCK_R, y - 13, LOCK_R * 2, 26, 6);
+  ctx.fill();
+  ctx.stroke();
+  if (inserted) drawKeyIcon(ctx, x, y, 15);
+  else {
+    ctx.fillStyle = KEY_COLOR;
+    ctx.beginPath();
+    ctx.arc(x, y - 4, 4, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillRect(x - 2, y - 2, 4, 8);
+  }
+}
+
+/** What stands on the ground: bumpers, fences, locks, generators and chickens. */
 export function drawDefencesGround(ctx: CanvasRenderingContext2D, m: Match, v: WorldRect, time: number): void {
   for (const b of m.bumpers) {
     if (!near(b.x, b.y, b.r + 10, v)) continue;
@@ -56,8 +98,12 @@ export function drawDefencesGround(ctx: CanvasRenderingContext2D, m: Match, v: W
 
   for (const d of m.defences) {
     const owner = m.tanks[d.team]!;
-    if (owner.out || !near(d.base.x, d.base.y, d.ringR + 20, v)) continue;
+    if (owner.out) continue;
+    const key = m.raidKey;
+    if (near(d.lock.x, d.lock.y, LOCK_R, v)) drawLock(ctx, d, owner.color, key?.state === 'inserted' && key.team === d.team);
+    if (!near(d.base.x, d.base.y, d.ringR + 20, v)) continue;
     const up = d.fenceUp;
+    const exposed = m.generatorsExposed(d.team);
     const ps = posts(m, d);
     // The electric arcs between posts.
     if (up) {
@@ -117,12 +163,12 @@ export function drawDefencesGround(ctx: CanvasRenderingContext2D, m: Match, v: W
         ctx.beginPath();
         ctx.arc(gen.x, gen.y, GEN_R, 0, Math.PI * 2);
         ctx.fill();
-        ctx.strokeStyle = shade(owner.color, -0.3);
+        ctx.strokeStyle = exposed ? KEY_COLOR : shade(owner.color, -0.3);
         ctx.lineWidth = 2;
         ctx.stroke();
         // The crystal on top.
-        const pulse = 0.7 + 0.3 * Math.sin(time * 5 + gen.y);
-        ctx.fillStyle = rgba(owner.color, pulse);
+        const pulse = 0.75 + 0.25 * Math.sin(time * 5 + gen.y);
+        ctx.fillStyle = exposed ? rgba(KEY_COLOR, pulse) : rgba(owner.color, 0.65);
         ctx.beginPath();
         ctx.moveTo(gen.x, gen.y - 9);
         ctx.lineTo(gen.x + 6, gen.y);
@@ -130,7 +176,7 @@ export function drawDefencesGround(ctx: CanvasRenderingContext2D, m: Match, v: W
         ctx.lineTo(gen.x - 6, gen.y);
         ctx.closePath();
         ctx.fill();
-        if (gen.hp < GEN_HP) {
+        if (exposed) {
           ctx.fillStyle = 'rgba(0,0,0,0.6)';
           ctx.fillRect(gen.x - 14, gen.y - 24, 28, 4);
           ctx.fillStyle = '#6fe6ff';
@@ -141,11 +187,20 @@ export function drawDefencesGround(ctx: CanvasRenderingContext2D, m: Match, v: W
         for (let k = 0; k < 5; k++) ctx.fillRect(gen.x - 10 + ((k * 7) % 18), gen.y - 6 + ((k * 5) % 12), 5, 4);
       }
     }
-    if (d.fenceUp && d.task === 'chicken' && d.chicken?.alive) drawChicken(ctx, d.chicken, owner.color, time);
+  }
+  for (const chicken of m.chickens) if (chicken.alive && near(chicken.x, chicken.y, 20, v)) drawChicken(ctx, chicken);
+  if (m.raidKey?.state === 'hidden') {
+    for (const cache of m.keyCaches) {
+      if (m.arena.grid[cache.tile] !== CRATE || !near(cache.x, cache.y, 24, v)) continue;
+      ctx.strokeStyle = KEY_COLOR;
+      ctx.lineWidth = 2;
+      ctx.strokeRect(cache.x - 19, cache.y - 19, 38, 38);
+      label(ctx, '?', cache.x, cache.y + 4, KEY_COLOR);
+    }
   }
 }
 
-function drawChicken(ctx: CanvasRenderingContext2D, ch: Chicken, color: string, time: number): void {
+function drawChicken(ctx: CanvasRenderingContext2D, ch: Chicken): void {
   ctx.save();
   ctx.translate(ch.x, ch.y);
   ctx.fillStyle = 'rgba(0,0,0,0.25)';
@@ -181,17 +236,15 @@ function drawChicken(ctx: CanvasRenderingContext2D, ch: Chicken, color: string, 
   ctx.beginPath();
   ctx.arc(7, -3, 2, 0, Math.PI * 2);
   ctx.fill();
-  // A scarf in its team's colour.
-  ctx.strokeStyle = color;
+  ctx.strokeStyle = KEY_COLOR;
   ctx.lineWidth = 2.5;
   ctx.beginPath();
   ctx.arc(7, 0, 5, Math.PI * 0.6, Math.PI * 1.4);
   ctx.stroke();
   ctx.restore();
-  void time;
 }
 
-/** What floats above: flag shields and balloons. */
+/** The magnetic domes over the flags. */
 export function drawDefencesAir(ctx: CanvasRenderingContext2D, m: Match, v: WorldRect, time: number): void {
   for (const d of m.defences) {
     const owner = m.tanks[d.team]!;
@@ -235,67 +288,45 @@ export function drawDefencesAir(ctx: CanvasRenderingContext2D, m: Match, v: Worl
       ctx.arc(f.x, f.y, SHIELD_R, 0, Math.PI * 2);
       ctx.stroke();
     }
-    if (d.fenceUp && d.task === 'balloons') {
-      for (const b of d.balloons) {
-        if (!b.alive || !near(b.x, b.y, 40, v)) continue;
-        const bob = Math.sin(time * 2 + b.phase) * 4;
-        const y = b.y - 14 + bob;
-        ctx.fillStyle = 'rgba(0,0,0,0.2)';
-        ctx.beginPath();
-        ctx.ellipse(b.x + 6, b.y + 8, 8, 4, 0, 0, Math.PI * 2);
-        ctx.fill();
-        ctx.strokeStyle = 'rgba(255,255,255,0.6)';
-        ctx.lineWidth = 1;
-        ctx.beginPath();
-        ctx.moveTo(b.x, y + BALLOON_R);
-        ctx.quadraticCurveTo(b.x + 5, y + BALLOON_R + 10, b.x, b.y + 6);
-        ctx.stroke();
-        const g = ctx.createRadialGradient(b.x - 4, y - 5, 1, b.x, y, BALLOON_R);
-        g.addColorStop(0, shade(owner.color, 0.6));
-        g.addColorStop(1, owner.color);
-        ctx.fillStyle = g;
-        ctx.beginPath();
-        ctx.ellipse(b.x, y, BALLOON_R * 0.85, BALLOON_R, 0, 0, Math.PI * 2);
-        ctx.fill();
-        ctx.fillStyle = shade(owner.color, -0.3);
-        ctx.beginPath();
-        ctx.moveTo(b.x - 3, y + BALLOON_R + 2);
-        ctx.lineTo(b.x + 3, y + BALLOON_R + 2);
-        ctx.lineTo(b.x, y + BALLOON_R - 2);
-        ctx.fill();
-      }
-    }
   }
 }
 
-/** Over each base: what it takes to get in, as seen by `me` (-1 for nobody in particular). */
-export function drawDefenceLabels(ctx: CanvasRenderingContext2D, m: Match, v: WorldRect, me: number, time: number): void {
+function label(ctx: CanvasRenderingContext2D, text: string, x: number, y: number, color: string): void {
   ctx.textAlign = 'center';
+  ctx.font = `bold 11px ${FONT}`;
+  ctx.lineWidth = 3;
+  ctx.strokeStyle = 'rgba(0,0,0,0.85)';
+  ctx.strokeText(text, x, y);
+  ctx.fillStyle = color;
+  ctx.fillText(text, x, y);
+}
+
+/** The visible key and what the viewer can do at each base. */
+export function drawDefenceLabels(ctx: CanvasRenderingContext2D, m: Match, v: WorldRect, me: number, time: number): void {
+  const key = m.raidKey;
+  if (key?.state === 'loose' && near(key.x, key.y, 32, v)) {
+    drawKeyIcon(ctx, key.x, key.y + Math.sin(time * 5) * 3, 19);
+    label(ctx, 'RAID KEY', key.x, key.y - 15, KEY_COLOR);
+  } else if (key?.state === 'carried') {
+    const t = m.tanks[key.tank]!;
+    if (near(t.x, t.y, 50, v)) drawKeyIcon(ctx, t.x - 32, t.y - t.radius - 19, 13);
+  }
   for (const d of m.defences) {
     const owner = m.tanks[d.team]!;
-    if (owner.out || !near(d.base.x, d.base.y, d.ringR + 30, v)) continue;
-    const mine = d.team === me;
-    const lines: [string, string][] = [];
-    if (d.fenceUp) {
-      if (mine) lines.push(['YOUR FENCE IS UP', '#5dff9a']);
-      else if (d.task === 'balloons') lines.push([`FENCE: POP ${d.balloons.filter((b) => b.alive).length} ${owner.name.toUpperCase()} BALLOONS`, owner.color]);
-      else lines.push([`FENCE: RUN OVER ${owner.name.toUpperCase()}'S CHICKEN`, owner.color]);
-    } else lines.push([`FENCE DOWN ${Math.ceil(d.fenceT)}s`, mine ? '#ff6b6b' : '#ffd23f']);
-    if (m.flags[d.team]!.state === 'home') {
-      if (m.shieldUp(d.team)) {
-        if (!mine) lines.push([`SHIELD: DESTROY ${d.gens.filter((g) => g.alive).length} GENERATORS OR BEAT ${owner.name.toUpperCase()}`, '#6fe6ff']);
-      } else lines.push([`SHIELD DOWN ${Math.ceil(d.shieldT)}s`, mine ? '#ff6b6b' : '#ffd23f']);
+    if (owner.out) continue;
+    const exposed = m.generatorsExposed(d.team);
+    if (near(d.lock.x, d.lock.y, 42, v)) {
+      const canInsert = d.team !== me && key?.state === 'carried' && key.tank === me;
+      const text = !d.fenceUp ? 'BREACH OPEN' : exposed ? 'KEY INSERTED' : canInsert ? 'DRIVE OVER TO INSERT KEY' : `${owner.name.toUpperCase()} LOCK`;
+      label(ctx, text, d.lock.x, d.lock.y - 21, canInsert || exposed ? KEY_COLOR : owner.color);
     }
-    const y0 = d.base.y - d.ringR - 10 - (lines.length - 1) * 14;
-    lines.forEach(([text, color], i) => {
-      ctx.font = `bold 11px ${FONT}`;
-      ctx.lineWidth = 3;
-      ctx.strokeStyle = 'rgba(0,0,0,0.75)';
-      ctx.strokeText(text, d.base.x, y0 + i * 14);
-      ctx.globalAlpha = i === 0 && !d.fenceUp ? 0.8 + 0.2 * Math.sin(time * 6) : 1;
-      ctx.fillStyle = color;
-      ctx.fillText(text, d.base.x, y0 + i * 14);
-      ctx.globalAlpha = 1;
-    });
+    for (const gen of d.gens) {
+      if (gen.alive && near(gen.x, gen.y, 44, v)) {
+        label(ctx, exposed ? 'GENERATOR' : 'ARMOURED', gen.x, gen.y - (exposed ? 28 : 20), exposed ? KEY_COLOR : '#d0d6e8');
+      }
+    }
+    if (!d.fenceUp && near(d.base.x, d.base.y, 60, v)) {
+      label(ctx, `FENCE & SHIELD DOWN ${Math.ceil(d.fenceT)}s`, d.base.x, d.base.y - 50, KEY_COLOR);
+    }
   }
 }

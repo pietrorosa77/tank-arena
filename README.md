@@ -25,14 +25,14 @@ It is built the same way as its sibling [Turbo Mayhem](https://github.com/pietro
 
 - **2 to 8 tanks** in the arena: you against 1 to 7 computer tanks, each with its own base and flag.
 - **Split screen for 2 to 4 people** (**MULTIPLAYER** on the title screen): human against human, with computer tanks or none at all. Each player picks a tank, a colour and their controls: one of four corners of the keyboard or a game pad. Two players split the screen in halves, three or four share a 2x2 grid (with three, the free cell holds a big minimap and the standings).
-- **Turret aim, auto or manual**, chosen by each player (in the battle setup, or the pause menu during a battle). **Auto** tracks only enemy tanks (brackets show the target) and ignores manual aiming input. **Manual** lets you aim at anything, including balloons and shield generators.
+- **Turret aim, auto or manual**, chosen by each player (in the battle setup, or the pause menu during a battle). **Auto** tracks only enemy tanks (brackets show the target) and ignores manual aiming input. **Manual** lets you aim at anything, including key crates and generators.
 - **Damage you can see**: scorch marks, dents and scratches, a torn-off plate, cracks glowing with embers, blackened paint and finally flames and sparks, as the armour goes.
 - **Two ways to win a duel**: destroy a tank as many times as it has lives (2 to 5, you choose), or steal its flag and drive it onto your own base. The last tank standing wins.
-- **Base defences** (switchable): every base is ringed by an **electric fence** that blows up enemies touching it from outside, opened by doing the base's **task** out in the arena (pop its three **balloons** or **run over its chicken**), and its flag sits under a **magnetic shield** that blows up enemies bumping into it, dropped by destroying the owner or the base's two **shield generators**. See [Base defences](#base-defences).
+- **Base defences** (switchable): find the arena's **one shared key**, deliver it to an enemy lock and destroy both generators to breach the electric fence and magnetic flag shield. See [Base defences](#base-defences).
 - **Bumpers** around the arena throw tanks back and deflect shots, and the **reflector** bonus sends every shot that hits you back at whoever fired it.
 - **Six tank models**, each with its own shape, handling, armour and special weapon: a nimble scout, a balanced battle tank, a twin-barrel heavy, a rocket carrier, a dozer-bladed rammer and a hover tank.
 - **Ten weapons** with a turret that turns on its own, independent of the hull: cannon, minigun, homing rockets, flamethrower, ricochet shells, a mortar lobbed over walls, a chain-lightning tesla coil, mines, a piercing railgun and a freezing frost cannon.
-- **Bonuses in the arena**: weapon crates, repair kits, ammo boxes, shields and turbo. Crates can be blown apart and sometimes hide one.
+- **Bonuses in the arena**: weapon crates, repair kits, ammo boxes, shields and turbo. Crates can be blown apart and sometimes hide one. Catch a chicken for 7 seconds of turbo; chickens are not part of flag raids.
 - **Six arena layouts on six themes** (desert, snow, jungle, city, lava, moon), procedurally generated from a seed: a fortress, a maze, islands joined by bridges, ruins, pillars and a canyon. Every match on a "random" arena is different, and **SAME ARENA** plays one again.
 - **An energy bar over every tank**, with its name, its shield and the flag it carries.
 - **Computer drivers** at three skill levels that hunt, steal flags, chase thieves, defend their base, pick up repairs and weapons, choose the right weapon for the distance, lead moving targets and lob mortars over walls.
@@ -78,14 +78,16 @@ The last tank still in the battle wins.
 
 ## Base defences
 
-On unless **BASE DEFENCES** is switched off in the battle setup. To steal a flag, its base's fence **and** shield must both be down.
+On unless **BASE DEFENCES** is switched off in the battle setup. To take a flag from its base, both the electric fence and the magnetic shield must be down.
 
-| Defence | Deadly to | How to bring it down | For how long |
-| --- | --- | --- | --- |
-| **Electric fence**, a ring of posts around the base | Enemies touching it from outside (a tank inside can drive out; the owner passes) | The base's task, out in the arena: pop its 3 balloons, or run over its chicken | 45 s, then back up with a new task |
-| **Flag shield**, a dome over the flag | Enemies bumping into it | Destroy the owner, or destroy both of the base's generators | 30 s after a kill; 45 s after the generators (then rebuilt) |
+1. **Find the one raid key.** Switch to **Manual** turret aim to break crates marked with `?`, then drive over the key. If a rival has it, destroy their tank and pick up the key they drop on reachable ground.
+2. **Deliver it to an enemy lock.** Drive over the lock outside their fence. This exposes both of that base's generators for **30 seconds**; the fence is still live.
+3. **Destroy both generators.** Shoot from outside the fence. Once both are down, the fence and shield drop for **45 seconds**. Anyone can use the breach.
+4. **Take the flag home.** Drive in while the breach is open, grab the unguarded flag, and bring it back to your base. If the unlock or breach timer runs out, or the target is eliminated, the key goes back into an intact marked crate (or onto the ground if there are none).
 
-Press **F** during a battle (or open **Flag Shield Guide** in the pause menu) for the steps. Shots fly over fences, so you can fight across them and shoot the generators from outside. Use the cannon in **Manual** aim mode to shoot the puzzle targets. A label over each base says what it needs, and the roster shows each base's fence (a bolt) and shield (a dome), bright when up. Computer tanks stop to shoot from a clear position when carrying out a balloon task.
+Touching an active enemy fence from outside or an active flag shield destroys your tank. Owners can pass through their own fence, and tanks already inside can leave. Destroying a defender drops only the shield for **30 seconds**; it never opens the fence.
+
+Press **F** during a battle (or open **Flag Shield Guide** in the pause menu) for the steps. The minimap shows the marked crates and locks, then the key itself once it is revealed. Check the raid status above the minimap for generator and breach timers. The roster shows each base's fence (a bolt) and shield (a dome), bright when up. Computer tanks can search crates, steal and use the key, and attack exposed generators.
 
 ## Controls
 
@@ -212,8 +214,8 @@ flowchart TB
 | `core/input.ts`, `core/touch.ts` | Keyboard and mouse; twin-stick touch controls |
 | `core/gamepad.ts`, `core/haptics.ts` | Game pads (standard layout): sticks, buttons, menu presses with key repeat, every pad at once; rumble per pad |
 | `core/controls.ts` | Who drives with what: the four key sets, the keys of a player alone, pads 1 to 4 |
-| `game/defences.ts` | Base defences: fences, tasks (balloons, chickens), shield generators, bumpers |
-| `render/defenceArt.ts` | How the defences, bumpers, balloons and chickens look |
+| `game/defences.ts` | Base defences: raid key, caches and locks, fences, generators, bumpers and bonus chickens |
+| `render/defenceArt.ts` | How the raid objectives, defences, bumpers and chickens look |
 | `game/aim.ts` | The automatic turret aim (the lock-on of **Turret aim: Auto**) |
 | `core/audio.ts` | Synthesised sound effects and the music sequencer |
 | `core/storage.ts` | Settings and the last setup, in localStorage |
@@ -266,7 +268,7 @@ sequenceDiagram
         A->>M: step()
     end
     A->>V: update(dt)
-    V->>M: drainEvents(): shots, hits, blasts, flags, bonuses, kills
+    V->>M: drainEvents(): shots, hits, blasts, keys, flags, bonuses, kills
     V->>V: effects, sounds, messages, track prints, camera
     A->>V: render(ctx, w, h)
     V->>C: one view per player (split screen): arena canvas, bases, mines, bonuses, tanks, flags, shots, effects, energy bars
@@ -283,7 +285,7 @@ flowchart TB
     B --> C["burning, tank against tank (ramming damage)"]
     C --> D["fire: shells, bullets, rockets, flames, mortar, tesla chain, railgun, mines"]
     D --> E["projectiles: walls, crates, ricochets, hits, blasts"]
-    E --> F["mines, bonuses (spawn and pick up)"]
+    E --> F["mines, bonuses, defences, raid key and chickens"]
     F --> G["flags: steal, carry, drop, return, capture (the owner is out)"]
     G --> H["respawns, then the end: one tank left, the player out, or the time limit"]
 ```
@@ -296,6 +298,6 @@ npm run typecheck    # tsc
 npm run build        # typecheck and build to dist/
 ```
 
-The tests cover the arena generator (every layout, 2 to 8 tanks, many seeds: bases clear, apart and reachable), the rules (flag lock and guard, capture, drop and return, lives and respawns, shields, bonuses, ammunition, weapon switching), whole battles among computer tanks on every arena, the game pad (sticks and dead zone, presses and menu repeat, the pad in use), rumble, the lamps of the night, the settings, several players (no computer tanks, distinct colours, when the battle ends), the automatic turret aim (and each player's choice of auto or manual), the key sets, and the base defences (fences, tasks, shields, generators), bumpers and the reflector.
+The tests cover the arena generator (every layout, 2 to 8 tanks, many seeds: bases clear, apart and reachable), the rules (flag lock and guard, capture, drop and return, lives and respawns, shields, bonuses, ammunition, weapon switching), whole battles among computer tanks on every arena, the game pad (sticks and dead zone, presses and menu repeat, the pad in use), rumble, the lamps of the night, the settings, several players (no computer tanks, distinct colours, when the battle ends), the automatic turret aim (and each player's choice of auto or manual), the key sets, and base raids (cache access, key drops, locks, generators, fences and shields), chicken bonuses, bumpers and the reflector.
 
 `.github/workflows/pages.yml` tests, builds and publishes the game to GitHub Pages on every push to `main`, like Turbo Mayhem.

@@ -203,7 +203,8 @@ describe('computer tanks', () => {
     }
     console.log(summary.join('\n'));
     expect(kills).toBeGreaterThan(0);
-    // The computer goes for flags too, not only for tanks: it does the bases' tasks to open their fences.
+    // At least some bots complete a breach and take a flag instead of winning only by knockouts.
     expect(fencesDown).toBeGreaterThan(0);
+    expect(steals).toBeGreaterThan(0);
   });
 });

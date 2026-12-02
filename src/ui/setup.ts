@@ -253,7 +253,7 @@ export function setupScreen(app: AppApi, humans?: number): Screen {
       save();
       app.sfx('move');
     },
-    (cell) => cell.append(prefs.defences ? 'ON (fences and flag shields)' : 'OFF (open flags)'),
+    (cell) => cell.append(prefs.defences ? 'ON (key, fences, shields)' : 'OFF (open flags)'),
   );
   const night = optionRow(
     'Time of day',

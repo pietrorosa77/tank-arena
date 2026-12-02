@@ -387,13 +387,23 @@ function bridge(a: Arena, p: Cell, q: Cell): void {
   lay(c, r);
 }
 
-/** Carves the cheapest way from every base that cannot be reached to the first base: walls fall, liquid gets a bridge. */
-function connectBases(a: Arena, bases: Cell[]): void {
+function openTile(a: Arena, i: number): void {
+  const t = a.grid[i];
+  if (t === LIQUID) a.grid[i] = BRIDGE;
+  else if (t === WALL || t === CRATE) {
+    a.grid[i] = FLOOR;
+    a.crateHp[i] = 0;
+  }
+}
+
+/** Carves the cheapest way from every point that cannot be reached to the first one. */
+function connectBases(a: Arena, bases: Cell[], avoid?: Uint8Array): void {
   for (let guard = 0; guard < bases.length; guard++) {
-    const seen = flood(a, bases[0]!);
+    const seen = flood(a, bases[0]!, avoid);
     const lost = bases.find((b) => !seen[idx(a, b.c, b.r)]);
     if (!lost) return;
-    const path = cheapestPath(a, lost, seen);
+    const path = cheapestPath(a, lost, seen, avoid);
+    if (!path.length) throw new Error('No route between arena approaches');
     for (const i of path) {
       const c = i % a.cols;
       const r = Math.floor(i / a.cols);
@@ -401,15 +411,13 @@ function connectBases(a: Arena, bases: Cell[]): void {
         const cc = c + dc;
         const rr = r + dr;
         if (cc <= 0 || rr <= 0 || cc >= a.cols - 1 || rr >= a.rows - 1) continue;
-        const t = get(a, cc, rr);
-        if (t === LIQUID) set(a, cc, rr, BRIDGE);
-        else if (t === WALL || t === CRATE) set(a, cc, rr, FLOOR);
+        openTile(a, idx(a, cc, rr));
       }
     }
   }
 }
 
-function flood(a: Arena, from: Cell): Uint8Array {
+function flood(a: Arena, from: Cell, avoid?: Uint8Array): Uint8Array {
   const seen = new Uint8Array(a.cols * a.rows);
   const stack = [idx(a, from.c, from.r)];
   seen[stack[0]!] = 1;
@@ -422,7 +430,7 @@ function flood(a: Arena, from: Cell): Uint8Array {
       const rr = r + dr;
       if (cc < 0 || rr < 0 || cc >= a.cols || rr >= a.rows) continue;
       const j = idx(a, cc, rr);
-      if (seen[j] || blocksTank(a.grid[j]!)) continue;
+      if (seen[j] || avoid?.[j] || blocksTank(a.grid[j]!)) continue;
       seen[j] = 1;
       stack.push(j);
     }
@@ -433,7 +441,7 @@ function flood(a: Arena, from: Cell): Uint8Array {
 const DIR4 = [[1, 0], [-1, 0], [0, 1], [0, -1]] as const;
 const DIR8 = [[1, 0], [-1, 0], [0, 1], [0, -1], [1, 1], [1, -1], [-1, 1], [-1, -1]] as const;
 
-function cheapestPath(a: Arena, from: Cell, goal: Uint8Array): number[] {
+function cheapestPath(a: Arena, from: Cell, goal: Uint8Array, avoid?: Uint8Array): number[] {
   const n = a.cols * a.rows;
   const dist = new Float64Array(n).fill(Infinity);
   const prev = new Int32Array(n).fill(-1);
@@ -455,6 +463,7 @@ function cheapestPath(a: Arena, from: Cell, goal: Uint8Array): number[] {
       const rr = r + dr;
       if (cc <= 0 || rr <= 0 || cc >= a.cols - 1 || rr >= a.rows - 1) continue;
       const j = idx(a, cc, rr);
+      if (avoid?.[j]) continue;
       const t = a.grid[j]!;
       const cost = t === WALL ? 6 : t === CRATE ? 3 : t === LIQUID ? 4 : 1;
       const d = dist[i]! + cost;
@@ -471,6 +480,15 @@ function cheapestPath(a: Arena, from: Cell, goal: Uint8Array): number[] {
 function computeReach(a: Arena): void {
   const seen = flood(a, { c: Math.floor(a.bases[0]!.x / TILE), r: Math.floor(a.bases[0]!.y / TILE) });
   a.reach.set(seen);
+}
+
+/** Clear each base's driveway, and connect the locks without routing through any fenced base. */
+export function connectRaidApproaches(a: Arena, drives: readonly Vec2[], locks: readonly Vec2[], avoid: Uint8Array): Uint8Array {
+  for (const p of drives) openTile(a, tileIndexAt(a, p.x, p.y));
+  const cells = locks.map((p) => ({ c: Math.floor(p.x / TILE), r: Math.floor(p.y / TILE) }));
+  connectBases(a, cells, avoid);
+  computeReach(a);
+  return flood(a, cells[0]!, avoid);
 }
 
 /** A binary heap of tile indices by priority. */
@@ -538,6 +556,10 @@ export function tileIndexAt(a: Arena, x: number, y: number): number {
   return idx(a, c, r);
 }
 
+export function tileCentre(a: Arena, i: number): Vec2 {
+  return { x: (i % a.cols + 0.5) * TILE, y: (Math.floor(i / a.cols) + 0.5) * TILE };
+}
+
 /** Damages a crate; returns true when it breaks. */
 export function damageCrate(a: Arena, i: number, dmg: number): boolean {
   if (a.grid[i] !== CRATE) return false;
@@ -549,15 +571,16 @@ export function damageCrate(a: Arena, i: number, dmg: number): boolean {
   return true;
 }
 
-/** Whether a shot can fly in a straight line between two points. */
-export function lineOfSight(a: Arena, x0: number, y0: number, x1: number, y1: number): boolean {
+/** Whether a shot can reach another point, optionally allowing the crate it is aiming at. */
+export function lineOfSight(a: Arena, x0: number, y0: number, x1: number, y1: number, targetCrate = -1): boolean {
   const dx = x1 - x0;
   const dy = y1 - y0;
   const len = Math.hypot(dx, dy);
   const steps = Math.ceil(len / (TILE / 4));
   for (let i = 1; i < steps; i++) {
     const t = i / steps;
-    if (blocksShot(tileAt(a, x0 + dx * t, y0 + dy * t))) return false;
+    const j = tileIndexAt(a, x0 + dx * t, y0 + dy * t);
+    if (j < 0 || (j !== targetCrate && blocksShot(a.grid[j]!))) return false;
   }
   return true;
 }

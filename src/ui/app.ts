@@ -182,7 +182,8 @@ export class App implements AppApi {
     this.match = new Match(setup);
     this.view = new MatchView(this.match, this.audio);
     this.prepareView(this.view, true);
-    this.view.say(setup.players.length > 1 && setup.count === setup.players.length ? 'Destroy each other or steal the flags!' : 'Destroy the enemy tanks or steal their flags!', '#ffd23f');
+    this.view.say(this.match.raidKey ? 'Find the raid key or win by knockouts.'
+      : setup.players.length > 1 && setup.count === setup.players.length ? 'Destroy each other or steal the flags!' : 'Destroy the enemy tanks or steal their flags!', '#ffd23f');
     // Only a mouse moved during the battle aims: the clicks that started it do not count.
     this.input.mouseMovedAt = -1e9;
     this.mode = 'play';

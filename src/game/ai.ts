@@ -2,14 +2,13 @@ import { clamp, wrapAngle, type Vec2 } from '../core/math';
 import { Rng } from '../core/rng';
 import { blocksShot, clearPath, CRATE, findPath, lineOfSight, TILE, tileAt } from './arena';
 import { FLAG_LOCK_TIME, WEAPONS, type WeaponId } from './data';
-import type { Chicken } from './defences';
+import type { Generator, KeyCache } from './defences';
 import type { Match } from './match';
 import { steerTo, type Tank } from './tank';
 
 type GoalKind = 'home' | 'chase' | 'return' | 'pickup' | 'flag' | 'task' | 'hunt' | 'defend' | 'roam';
 
-/** Something to shoot that is not a tank: a balloon or a shield generator. */
-type Objective = { x: number; y: number; alive: boolean };
+type Objective = { kind: 'cache'; target: KeyCache } | { kind: 'generator'; target: Generator; team: number };
 
 // Close enough to hit a small stationary target with the cannon's spread.
 const OBJECTIVE_RANGE = 440;
@@ -45,10 +44,7 @@ export class TankAI {
   private planT = 0;
   private planFlag = false;
   private roamPoint: Vec2 | null = null;
-  /** A balloon or generator to shoot, for a base's task. */
   private objective: Objective | null = null;
-  /** A chicken to run over. */
-  private chicken: Chicken | null = null;
 
   constructor(tankId: number, seed: number) {
     this.tankId = tankId;
@@ -72,14 +68,14 @@ export class TankAI {
       this.strafeT = this.rng.range(1.2, 3);
       this.strafe = this.rng.sign();
     }
-    if (this.thinkT <= 0 || this.objective?.alive === false) {
+    if (this.thinkT <= 0 || (this.objective && !this.objectiveAvailable(m, this.objective))) {
       this.thinkT = skill.think * this.rng.range(0.8, 1.2);
       this.think(m, t);
     }
 
     const objective = this.objective;
-    if (objective?.alive && this.canShootObjective(m, t, objective)) {
-      this.shootObjective(t, objective);
+    if (objective && this.objectiveAvailable(m, objective) && this.canShootObjective(m, t, objective.target, objective.kind === 'cache' ? objective.target.tile : undefined)) {
+      this.shootObjective(t, objective.target);
       return;
     }
 
@@ -96,12 +92,11 @@ export class TankAI {
     const myFlag = m.flags[t.id]!;
     const home = m.baseOf(t.id);
 
-    const set = (kind: GoalKind, p: Vec2, tankId = -1, objective: Objective | null = null, chicken: Chicken | null = null) => {
+    const set = (kind: GoalKind, p: Vec2, tankId = -1, objective: Objective | null = null) => {
       this.goalKind = kind;
       this.goal = { x: p.x, y: p.y };
       this.goalTank = tankId;
       this.objective = objective;
-      this.chicken = chicken;
     };
 
     // 1. Carrying a flag: go home, nothing else matters.
@@ -113,6 +108,33 @@ export class TankAI {
       return set('chase', thief, thief.id);
     }
     if (myFlag.state === 'dropped' && near(myFlag) < 1100) return set('return', myFlag);
+
+    const key = m.raidKey;
+    const attackLock = (team: number): boolean => {
+      const d = m.defences[team]!;
+      if (team === t.id || m.tanks[team]!.out) return false;
+      if (m.generatorsExposed(team)) {
+        const gens = d.gens.filter((g) => g.alive);
+        const g = nearest(gens.filter((g) => this.canShootObjective(m, t, g)), t, Infinity) ?? nearest(gens, t, Infinity);
+        if (g) {
+          set('task', d.lock, -1, { kind: 'generator', team, target: g });
+          return true;
+        }
+      }
+      const flag = m.flags[team]!;
+      if (m.time >= FLAG_LOCK_TIME - 4 && !m.fenceUp(team) && (flag.state === 'home' || flag.state === 'dropped')) {
+        set('flag', flag);
+        return true;
+      }
+      return false;
+    };
+
+    // A bot holding the key commits to an enemy lock and follows through on its own breach.
+    if (key?.state === 'carried' && key.tank === t.id) {
+      const lock = nearest(m.defences.filter((d) => d.team !== t.id && m.fenceUp(d.team)).map((d) => d.lock), t, Infinity);
+      if (lock) return set('task', lock);
+    }
+    if (key?.state === 'inserted' && key.by === t.id && attackLock(key.team)) return;
 
     // 3. Grab anything lying right next to us.
     const handy = m.pickups.find((p) => near(p) < 150 && this.wants(t, p.kind, p.weapon));
@@ -141,28 +163,25 @@ export class TankAI {
       this.planT = this.rng.range(5, 10);
       this.planFlag = this.rng.chance(this.aggression);
     }
-    if (this.planFlag && m.time >= FLAG_LOCK_TIME - 4) {
-      const flags = m.flags.filter((f) => f.team !== t.id && (f.state === 'home' || f.state === 'dropped'));
-      const flag = nearest(flags, t, Infinity);
-      const d = flag && flag.state === 'home' ? m.defences[flag.team] : undefined;
-      if (flag && d) {
-        // The base's defences first: its task opens the fence, its generators drop the shield.
-        const inside = Math.hypot(t.x - d.base.x, t.y - d.base.y) < d.ringR;
-        if (m.fenceUp(d.team) && !inside) {
-          if (d.task === 'chicken' && d.chicken?.alive) return set('task', d.chicken, -1, null, d.chicken);
-          const balloons = d.balloons.filter((k) => k.alive);
-          const b = nearest(balloons.filter((k) => this.canShootObjective(m, t, k)), t, Infinity) ?? nearest(balloons, t, Infinity);
-          if (b) return set('task', b, -1, b);
-        } else if (m.shieldUp(d.team)) {
-          const g = nearest(d.gens.filter((k) => k.alive), t, Infinity);
-          if (g) {
-            // Shoot it from a little way off, on our side of it.
-            const a = Math.atan2(t.y - g.y, t.x - g.x);
-            return set('task', { x: g.x + Math.cos(a) * 140, y: g.y + Math.sin(a) * 140 }, -1, g);
-          }
-        }
+    if (this.planFlag) {
+      if (m.time >= FLAG_LOCK_TIME - 4) {
+        const flags = m.flags.filter((f) => f.team !== t.id && (f.state === 'dropped' || (f.state === 'home' && !m.fenceUp(f.team))));
+        const flag = nearest(flags, t, Infinity);
+        if (flag) return set('flag', flag);
       }
-      if (flag) return set('flag', flag);
+      if (key?.state === 'hidden') {
+        // Search the marked crates like a player; the cache that actually holds the key is not known to the bot.
+        const caches = m.keyCaches.filter((cache) => m.arena.grid[cache.tile] === CRATE);
+        const cache = nearest(caches.filter((c) => this.canShootObjective(m, t, c, c.tile)), t, Infinity) ?? nearest(caches, t, Infinity);
+        if (cache) return set('task', cache.approach, -1, { kind: 'cache', target: cache });
+      } else if (key?.state === 'loose') {
+        return set('task', key);
+      } else if (key?.state === 'carried' && key.tank !== t.id) {
+        const carrier = m.tanks[key.tank]!;
+        return set('hunt', carrier, carrier.id);
+      } else if (key?.state === 'inserted' && attackLock(key.team)) {
+        return;
+      }
     }
     const prey = nearest(enemies, t, Infinity);
     if (prey) return set('hunt', prey, prey.id);
@@ -216,17 +235,6 @@ export class TankAI {
         this.goal.y = g.y;
       }
     }
-    if (this.chicken?.alive && this.goal) {
-      this.goal.x = this.chicken.x;
-      this.goal.y = this.chicken.y;
-      // Close and in the open: run it down directly.
-      if (Math.hypot(this.chicken.x - t.x, this.chicken.y - t.y) < 220 && clearPath(m.arena, t.x, t.y, this.chicken.x, this.chicken.y, t.radius * 0.9)) {
-        steerTo(t, Math.atan2(this.chicken.y - t.y, this.chicken.x - t.x), 1, false);
-        this.keepSafe(m, t);
-        return;
-      }
-    }
-
     if (t.stuckT > 0.5 && this.reverseT <= 0) {
       this.reverseT = this.rng.range(0.4, 0.8);
       this.strafe = this.strafe === 1 ? -1 : 1;
@@ -331,12 +339,18 @@ export class TankAI {
 
   // -------------------------------------------------------------------------------------------------------------------
 
-  private canShootObjective(m: Match, t: Tank, target: Objective): boolean {
-    const d = Math.hypot(target.x - t.x, target.y - t.y);
-    return d >= t.muzzleDistance && d <= OBJECTIVE_RANGE && m.clearProjectileLane(t, target);
+  private objectiveAvailable(m: Match, obj: Objective): boolean {
+    return obj.kind === 'cache'
+      ? m.raidKey?.state === 'hidden' && m.arena.grid[obj.target.tile] === CRATE
+      : obj.target.alive && m.generatorsExposed(obj.team);
   }
 
-  private shootObjective(t: Tank, target: Objective): void {
+  private canShootObjective(m: Match, t: Tank, target: Vec2, crate?: number): boolean {
+    const d = Math.hypot(target.x - t.x, target.y - t.y);
+    return d >= t.muzzleDistance && d <= OBJECTIVE_RANGE && m.clearProjectileLane(t, target, crate);
+  }
+
+  private shootObjective(t: Tank, target: Vec2): void {
     const c = t.control;
     const aim = Math.atan2(target.y - t.y, target.x - t.x);
     // Let the tank settle so its movement does not carry the shell past the target.

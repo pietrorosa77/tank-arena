@@ -3,6 +3,7 @@ import { hashInts, Rng } from '../core/rng';
 import { TankAI } from './ai';
 import {
   blocksShot,
+  blocksTank,
   CRATE,
   damageCrate,
   generateArena,
@@ -14,11 +15,12 @@ import {
   resolveCircle,
   TILE,
   tileAt,
+  tileCentre,
   tileIndexAt,
   type Arena,
 } from './arena';
 import { AI_NAMES, FLAG_LOCK_TIME, TANK_ORDER, TEAM_COLORS, THEMES, WEAPON_ORDER, WEAPONS, type Difficulty, type PickupKind, type TankModelId, type WeaponId } from './data';
-import { BALLOON_R, CHICKEN_R, FENCE_DOWN_TIME, GEN_HP, GEN_R, KILL_SHIELD_TIME, moveChicken, newTask, planDefences, SHIELD_DOWN_TIME, SHIELD_R, taskDone, type Bumper, type Defence } from './defences';
+import { CHICKEN_BOOST_TIME, CHICKEN_R, FENCE_DOWN_TIME, GEN_HP, GEN_R, KEY_LOCK_TIME, KEY_R, KILL_SHIELD_TIME, LOCK_R, moveChicken, planDefences, SHIELD_R, type Bumper, type Chicken, type Defence, type KeyCache, type RaidKey } from './defences';
 import { Tank, type TankSpec } from './tank';
 
 export const STEP = 1 / 120;
@@ -114,8 +116,11 @@ export type MatchEvent =
   | { type: 'fence'; team: number; up: boolean; by: number }
   | { type: 'shield'; team: number; up: boolean; reason: 'generators' | 'kill' | 'back' }
   | { type: 'zap'; tank: number; team: number; kind: 'fence' | 'shield'; x: number; y: number }
-  | { type: 'pop'; team: number; by: number; x: number; y: number; left: number }
-  | { type: 'chicken'; team: number; by: number; x: number; y: number }
+  | { type: 'key'; action: 'revealed' | 'dropped'; x: number; y: number }
+  | { type: 'key'; action: 'picked'; tank: number }
+  | { type: 'key'; action: 'inserted'; tank: number; team: number }
+  | { type: 'key'; action: 'reset'; hidden: boolean }
+  | { type: 'chicken'; tank: number; x: number; y: number }
   | { type: 'generator'; team: number; by: number; x: number; y: number; left: number }
   | { type: 'bumper'; x: number; y: number }
   | { type: 'reflect'; tank: number; x: number; y: number };
@@ -152,6 +157,11 @@ export class Match {
   /** One per team, or none when the setup has no defences. */
   readonly defences: Defence[];
   readonly bumpers: Bumper[];
+  readonly chickens: Chicken[];
+  readonly keyCaches: readonly KeyCache[];
+  /** One shared key, not inventory or loot per team. */
+  raidKey: RaidKey | null;
+  private readonly raidGround: Uint8Array;
   private ais: (TankAI | null)[];
   private pickupT = 2;
   private pickupId = 0;
@@ -178,9 +188,14 @@ export class Match {
       return { team: t.id, state: 'home' as FlagState, x: b.x, y: b.y, carrier: -1, dropT: 0 };
     });
     for (const t of this.tanks) this.spawnAtBase(t);
-    const plan = planDefences(this.arena, new Rng(hashInts(setup.seed, 4242)));
-    this.defences = setup.defences === false ? [] : plan.defences;
+    const raidRng = new Rng(hashInts(setup.seed, 4242));
+    const plan = planDefences(this.arena, raidRng, setup.defences !== false);
+    this.defences = plan.defences;
     this.bumpers = plan.bumpers;
+    this.chickens = plan.chickens;
+    this.keyCaches = plan.keyCaches;
+    this.raidGround = plan.raidGround;
+    this.raidKey = plan.keyCaches.length ? { state: 'hidden', tile: raidRng.pick(plan.keyCaches).tile } : null;
     this.ais = this.tanks.map((t) => (t.human ? null : new TankAI(t.id, hashInts(setup.seed, t.id, 5))));
     this.placesLeft = count;
   }
@@ -249,6 +264,8 @@ export class Match {
     this.updateMines(dt);
     this.updatePickups(dt);
     this.updateDefences(dt);
+    this.updateRaidKey();
+    this.updateChickens(dt);
     this.updateFlags(dt);
     this.updateRespawns(dt);
     for (const [k, v] of this.ramT) {
@@ -450,7 +467,7 @@ export class Match {
       const y = oy + dy * len;
       const i = tileIndexAt(this.arena, x, y);
       if (i < 0 || blocksShot(this.arena.grid[i]!)) {
-        if (i >= 0 && damageCrate(this.arena, i, w.damage)) this.crateBroken(x, y);
+        if (i >= 0 && damageCrate(this.arena, i, w.damage)) this.crateBroken(i, x, y);
         break;
       }
       len += stepLen;
@@ -469,14 +486,13 @@ export class Match {
         } else this.damage(o, w.damage, t.id, 'railgun', true);
       }
     }
-    // The beam goes through balloons and generators too.
+    // The beam can damage exposed generators too.
     for (const d of this.defences) {
       if (d.team === t.id) continue;
       const near = (x: number, y: number, r: number) => {
         const along = (x - ox) * dx + (y - oy) * dy;
         return along > 0 && along < len && Math.abs(-(x - ox) * dy + (y - oy) * dx) < r;
       };
-      for (const b of d.balloons) if (b.alive && d.fenceUp && near(b.x, b.y, BALLOON_R + 4)) this.popBalloon(d, b, t.id);
       for (const g of d.gens) if (g.alive && near(g.x, g.y, GEN_R + 4)) this.hitGenerator(d, g, w.damage, t.id);
     }
     this.events.push({ type: 'beam', weapon: 'railgun', points: [{ x: ox, y: oy }, { x: ox + dx * len, y: oy + dy * len }] });
@@ -535,7 +551,7 @@ export class Match {
             this.events.push({ type: 'bounce', x: p.x, y: p.y });
             continue;
           }
-          if (ti >= 0 && damageCrate(a, ti, p.weapon === 'flamer' ? p.damage * 2 : p.damage)) this.crateBroken(p.x, p.y);
+          if (ti >= 0 && damageCrate(a, ti, p.weapon === 'flamer' ? p.damage * 2 : p.damage)) this.crateBroken(ti, p.x, p.y);
           if (p.weapon === 'rockets' || p.weapon === 'frost') this.explode(px, py, WEAPONS[p.weapon].splash, p.damage * 0.6, p.owner, p.weapon);
           else if (p.weapon !== 'flamer') this.events.push({ type: 'hit', weapon: p.weapon, target: -1, x: px, y: py, dmg: 0 });
           dead = true;
@@ -584,7 +600,7 @@ export class Match {
   /** Whether the flag of `team` is under its shield (deadly to enemies). */
   shieldUp(team: number): boolean {
     const d = this.defences[team];
-    return !!d && !this.tanks[team]!.out && this.flags[team]!.state === 'home' && d.shieldT <= 0;
+    return !!d && d.fenceUp && !this.tanks[team]!.out && this.flags[team]!.state === 'home' && d.shieldT <= 0;
   }
 
   /** Whether the fence around the base of `team` is up (deadly to enemies coming in). */
@@ -593,13 +609,18 @@ export class Match {
     return !!d && !this.tanks[team]!.out && d.fenceUp;
   }
 
+  generatorsExposed(team: number): boolean {
+    const key = this.raidKey;
+    return key?.state === 'inserted' && key.team === team && key.expiresAt > this.time && this.fenceUp(team);
+  }
+
   /** Clear lane for a direct projectile, including the bumpers and generators that can intercept it. */
-  clearProjectileLane(from: Tank, to: Vec2): boolean {
-    if (!lineOfSight(this.arena, from.x, from.y, to.x, to.y)) return false;
+  clearProjectileLane(from: Tank, to: Vec2, targetCrate?: number): boolean {
+    if (!lineOfSight(this.arena, from.x, from.y, to.x, to.y, targetCrate)) return false;
     const blocks = (p: Vec2, r: number) =>
       p !== to && pointSegmentDist2(p.x, p.y, from.x, from.y, to.x, to.y) <= (r + PROP_SHOT_MARGIN) ** 2;
     if (this.bumpers.some((b) => blocks(b, b.r))) return false;
-    return !this.defences.some((d) => d.team !== from.id && d.gens.some((g) => g.alive && blocks(g, GEN_R)));
+    return !this.defences.some((d) => d.team !== from.id && !this.tanks[d.team]!.out && d.gens.some((g) => g.alive && blocks(g, GEN_R)));
   }
 
   /** Whether a tank of team `me` and radius `r` at (x, y) would be blown up by an enemy fence or shield. */
@@ -668,6 +689,7 @@ export class Match {
       b.flash = 1;
     }
     for (const d of this.defences) {
+      if (this.tanks[d.team]!.out) continue;
       for (const g of d.gens) {
         if (!g.alive) continue;
         const dx = t.x - g.x;
@@ -683,7 +705,7 @@ export class Match {
     return hit;
   }
 
-  /** A shot against bumpers, generators and balloons: it bounces, it is spent, or it flies on. */
+  /** A shot against bumpers and generators: it bounces, it is spent, or it flies on. */
   private shotVsProps(p: Projectile, px: number, py: number): 'bounced' | 'dead' | null {
     for (const b of this.bumpers) {
       const dx = p.x - b.x;
@@ -707,17 +729,11 @@ export class Match {
       return 'bounced';
     }
     for (const d of this.defences) {
-      if (d.team === p.owner) continue;
+      if (d.team === p.owner || this.tanks[d.team]!.out) continue;
       for (const g of d.gens) {
         if (!g.alive || Math.hypot(p.x - g.x, p.y - g.y) > GEN_R + PROP_SHOT_MARGIN) continue;
         if (p.weapon === 'rockets' || p.weapon === 'frost') this.explode(px, py, WEAPONS[p.weapon].splash, p.damage * 0.6, p.owner, p.weapon);
         this.hitGenerator(d, g, p.weapon === 'flamer' ? p.damage * 2 : p.damage, p.owner);
-        return 'dead';
-      }
-      if (!d.fenceUp) continue;
-      for (const b of d.balloons) {
-        if (!b.alive || Math.hypot(p.x - b.x, p.y - b.y) > BALLOON_R + PROP_SHOT_MARGIN) continue;
-        this.popBalloon(d, b, p.owner);
         return 'dead';
       }
     }
@@ -726,19 +742,20 @@ export class Match {
 
   private hitGenerator(d: Defence, g: Defence['gens'][number], dmg: number, by: number): void {
     if (!g.alive || this.tanks[d.team]!.out) return;
-    g.hp -= dmg;
     this.events.push({ type: 'hit', weapon: 'cannon', target: -1, x: g.x, y: g.y, dmg: 0 });
+    if (!this.generatorsExposed(d.team)) return;
+    g.hp -= dmg;
     if (g.hp > 0) return;
     g.alive = false;
     const left = d.gens.filter((k) => k.alive).length;
     this.events.push({ type: 'generator', team: d.team, by, x: g.x, y: g.y, left });
     this.events.push({ type: 'explosion', x: g.x, y: g.y, radius: 40, color: '#6fe6ff' });
-  }
-
-  private popBalloon(d: Defence, b: Defence['balloons'][number], by: number): void {
-    if (!b.alive) return;
-    b.alive = false;
-    this.events.push({ type: 'pop', team: d.team, by, x: b.x, y: b.y, left: d.balloons.filter((k) => k.alive).length });
+    if (left === 0) {
+      if (this.shieldUp(d.team)) this.events.push({ type: 'shield', team: d.team, up: false, reason: 'generators' });
+      d.fenceUp = false;
+      d.fenceT = FENCE_DOWN_TIME;
+      this.events.push({ type: 'fence', team: d.team, up: false, by });
+    }
   }
 
   /** A shot that hits a tank with the reflector on flies back at whoever fired it, and now belongs to the reflector. */
@@ -768,48 +785,20 @@ export class Match {
     for (const d of this.defences) {
       const owner = this.tanks[d.team]!;
       if (owner.out) continue;
-      // The fence: its task, then down for a while, then up again with a new task.
-      if (d.fenceUp) {
-        if (d.task === 'chicken' && d.chicken?.alive) {
-          moveChicken(d.chicken, this.arena, this.defences, this.tanks, this.rng, dt);
-          for (const t of this.tanks) {
-            if (!t.alive || t.id === d.team || Math.hypot(t.x - d.chicken.x, t.y - d.chicken.y) > t.radius + CHICKEN_R) continue;
-            d.chicken.alive = false;
-            this.events.push({ type: 'chicken', team: d.team, by: t.id, x: d.chicken.x, y: d.chicken.y });
-            if (!d.fenceUp) break;
-            d.fenceUp = false;
-            d.fenceT = FENCE_DOWN_TIME;
-            this.events.push({ type: 'fence', team: d.team, up: false, by: t.id });
-            break;
-          }
-        }
-        if (d.fenceUp && taskDone(d)) {
-          d.fenceUp = false;
-          d.fenceT = FENCE_DOWN_TIME;
-          this.events.push({ type: 'fence', team: d.team, up: false, by: -1 });
-        }
-      } else {
-        d.fenceT -= dt;
-        if (d.fenceT <= 0) {
+      const shieldWasUp = this.shieldUp(d.team);
+      d.shieldT = Math.max(0, d.shieldT - dt);
+      if (!d.fenceUp) {
+        d.fenceT = Math.max(0, d.fenceT - dt);
+        if (d.fenceT === 0) {
           d.fenceUp = true;
-          newTask(d, this.arena, this.rng, undefined, [...this.arena.bases, ...this.bumpers]);
+          this.resetRaid(d);
           this.events.push({ type: 'fence', team: d.team, up: true, by: -1 });
         }
+      } else if (this.raidKey?.state === 'inserted' && this.raidKey.team === d.team && this.raidKey.expiresAt <= this.time) {
+        this.resetRaid(d);
       }
-      // The shield: down when both generators are gone, then rebuilt.
-      if (d.shieldT > 0) {
-        d.shieldT -= dt;
-        if (d.shieldT <= 0) {
-          d.shieldT = 0;
-          for (const g of d.gens) {
-            g.alive = true;
-            g.hp = GEN_HP;
-          }
-          if (this.flags[d.team]!.state === 'home') this.events.push({ type: 'shield', team: d.team, up: true, reason: 'back' });
-        }
-      } else if (d.gens.every((g) => !g.alive)) {
-        d.shieldT = SHIELD_DOWN_TIME;
-        this.events.push({ type: 'shield', team: d.team, up: false, reason: 'generators' });
+      if (!shieldWasUp && this.shieldUp(d.team)) {
+        this.events.push({ type: 'shield', team: d.team, up: true, reason: 'back' });
       }
       // Enemies touching the fence from outside, or the shield, blow up.
       for (const t of this.tanks) {
@@ -821,6 +810,89 @@ export class Match {
           if (Math.hypot(t.x - f.x, t.y - f.y) < SHIELD_R + t.radius) this.zap(t, d.team, 'shield');
         }
       }
+    }
+  }
+
+  private updateRaidKey(): void {
+    const key = this.raidKey;
+    if (key?.state === 'loose') {
+      let closest: Tank | undefined;
+      let distance = Infinity;
+      for (const t of this.tanks) {
+        if (!t.alive) continue;
+        const d = Math.hypot(t.x - key.x, t.y - key.y);
+        if (d > t.radius + KEY_R || d >= distance) continue;
+        closest = t;
+        distance = d;
+      }
+      if (closest) {
+        this.raidKey = { state: 'carried', tank: closest.id };
+        this.events.push({ type: 'key', action: 'picked', tank: closest.id });
+      }
+    } else if (key?.state === 'carried') {
+      const t = this.tanks[key.tank]!;
+      const d = this.defences.find((base) =>
+        base.team !== t.id && this.fenceUp(base.team) && Math.hypot(t.x - base.lock.x, t.y - base.lock.y) <= t.radius + LOCK_R);
+      if (d) {
+        this.raidKey = { state: 'inserted', team: d.team, by: t.id, expiresAt: this.time + KEY_LOCK_TIME };
+        this.events.push({ type: 'key', action: 'inserted', tank: t.id, team: d.team });
+      }
+    }
+  }
+
+  private dropRaidKey(t: Tank): void {
+    if (this.raidKey?.state !== 'carried' || this.raidKey.tank !== t.id) return;
+    const spot = this.keyDropSpot(t);
+    this.raidKey = { state: 'loose', ...spot };
+    this.events.push({ type: 'key', action: 'dropped', ...spot });
+  }
+
+  /** Place a dropped key outside closed fences, including the carrier's own. */
+  private keyDropSpot(from: Vec2): Vec2 {
+    const a = this.arena;
+    const clear = (p: Vec2) => !this.bumpers.some((b) => Math.hypot(p.x - b.x, p.y - b.y) < b.r + KEY_R);
+    const here = tileIndexAt(a, from.x, from.y);
+    if (this.raidGround[here] && !blocksTank(a.grid[here]!) && clear(from)
+      && this.defences.every((d) => Math.hypot(from.x - d.base.x, from.y - d.base.y) >= d.ringR + TILE)) {
+      return { x: from.x, y: from.y };
+    }
+    let best: Vec2 | undefined;
+    let distance = Infinity;
+    for (let i = 0; i < this.raidGround.length; i++) {
+      if (!this.raidGround[i] || blocksTank(a.grid[i]!)) continue;
+      const p = tileCentre(a, i);
+      const d = Math.hypot(from.x - p.x, from.y - p.y);
+      if (d >= distance || !clear(p)) continue;
+      best = p;
+      distance = d;
+    }
+    if (!best) throw new Error('No accessible ground for the arena key');
+    return best;
+  }
+
+  private resetRaid(d: Defence): void {
+    if (this.raidKey?.state !== 'inserted' || this.raidKey.team !== d.team) return;
+    for (const g of d.gens) {
+      g.hp = GEN_HP;
+      g.alive = true;
+    }
+    const intact = this.keyCaches.filter((c) => this.arena.grid[c.tile] === CRATE);
+    this.raidKey = intact.length
+      ? { state: 'hidden', tile: this.rng.pick(intact).tile }
+      : { state: 'loose', ...this.keyDropSpot(this.keyCaches[0]!.approach) };
+    this.events.push({ type: 'key', action: 'reset', hidden: this.raidKey.state === 'hidden' });
+  }
+
+  private updateChickens(dt: number): void {
+    for (const chicken of this.chickens) {
+      if (!chicken.alive) continue;
+      moveChicken(chicken, this.arena, this.defences, this.tanks, this.rng, dt);
+      const t = this.tanks.find((t) => t.alive && Math.hypot(t.x - chicken.x, t.y - chicken.y) <= t.radius + CHICKEN_R);
+      if (!t) continue;
+      chicken.alive = false;
+      t.boostT = Math.max(t.boostT, CHICKEN_BOOST_TIME);
+      t.stats.pickups++;
+      this.events.push({ type: 'chicken', tank: t.id, x: chicken.x, y: chicken.y });
     }
   }
 
@@ -887,25 +959,28 @@ export class Match {
         const cx = (c + 0.5) * TILE;
         const cy = (r + 0.5) * TILE;
         if (Math.hypot(cx - x, cy - y) > radius + TILE / 2) continue;
-        if (damageCrate(a, r * a.cols + c, dmg)) this.crateBroken(cx, cy);
+        const i = r * a.cols + c;
+        if (damageCrate(a, i, dmg)) this.crateBroken(i, cx, cy);
       }
     }
     for (const d of this.defences) {
       if (d.team === owner) continue;
       for (const g of d.gens) if (g.alive && Math.hypot(g.x - x, g.y - y) < radius + GEN_R) this.hitGenerator(d, g, dmg, owner);
-      if (d.fenceUp) for (const b of d.balloons) if (b.alive && Math.hypot(b.x - x, b.y - y) < radius + BALLOON_R) this.popBalloon(d, b, owner);
     }
     // Mines in the blast go off too, a moment later (on the next step).
     for (const m of this.mines) if (Math.hypot(m.x - x, m.y - y) < radius * 0.8) m.trigger = true;
   }
 
-  private crateBroken(x: number, y: number): void {
+  private crateBroken(tile: number, x: number, y: number): void {
     this.events.push({ type: 'crate', x, y });
-    // Sometimes a crate held something.
-    if (this.rng.chance(0.3)) {
-      const c = Math.floor(x / TILE);
-      const r = Math.floor(y / TILE);
-      this.addPickup((c + 0.5) * TILE, (r + 0.5) * TILE);
+    if (this.keyCaches.some((c) => c.tile === tile)) this.raidGround[tile] = 1;
+    if (this.raidKey?.state === 'hidden' && this.raidKey.tile === tile) {
+      const spot = tileCentre(this.arena, tile);
+      this.raidKey = { state: 'loose', ...spot };
+      this.events.push({ type: 'key', action: 'revealed', ...spot });
+    } else if (this.rng.chance(0.3)) {
+      const spot = tileCentre(this.arena, tile);
+      this.addPickup(spot.x, spot.y);
     }
   }
 
@@ -937,6 +1012,7 @@ export class Match {
     this.events.push({ type: 'explosion', x: t.x, y: t.y, radius: 70, color: '#ffb347' });
     if (by >= 0 && by !== t.id) this.tanks[by]!.stats.kills++;
     this.dropFlag(t);
+    this.dropRaidKey(t);
     t.lives--;
     const def = this.defences[t.id];
     if (def && t.lives > 0) {
@@ -967,8 +1043,11 @@ export class Match {
     if (t.alive) {
       t.alive = false;
       this.dropFlag(t);
+      this.dropRaidKey(t);
       this.events.push({ type: 'explosion', x: t.x, y: t.y, radius: 70, color: '#ffb347' });
     }
+    const defence = this.defences[t.id];
+    if (defence) this.resetRaid(defence);
     // The flag of a team that is out goes with it; so do its mines.
     const f = this.flags[t.id]!;
     if (f.state === 'carried' && f.carrier >= 0) this.tanks[f.carrier]!.carrying = -1;
@@ -1029,7 +1108,7 @@ export class Match {
   flagTakeable(f: Flag): boolean {
     if (this.time < FLAG_LOCK_TIME) return false;
     if (f.state !== 'home') return true;
-    if (this.shieldUp(f.team)) return false;
+    if (this.fenceUp(f.team) || this.shieldUp(f.team)) return false;
     const owner = this.tanks[f.team]!;
     return !(owner.alive && Math.hypot(owner.x - f.x, owner.y - f.y) < BASE_GUARD);
   }

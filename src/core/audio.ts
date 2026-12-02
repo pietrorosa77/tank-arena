@@ -27,7 +27,6 @@ export type Sfx =
   | 'win'
   | 'lose'
   | 'zap'
-  | 'pop'
   | 'cluck'
   | 'bumper';
 
@@ -179,10 +178,6 @@ export class AudioEngine {
         this.tone('sawtooth', 120, 60, 0.5, 0.35 * v);
         this.hiss(0.5, 7000, 0.45 * v, 1500);
         this.thump(70, 25, 0.5, 0.8 * v);
-        break;
-      case 'pop':
-        this.hiss(0.06, 4000, 0.6 * v);
-        this.tone('sine', 700, 1400, 0.08, 0.2 * v);
         break;
       case 'cluck':
         this.tone('square', 900, 600, 0.06, 0.15 * v);

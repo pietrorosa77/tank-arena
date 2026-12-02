@@ -1,6 +1,6 @@
 import { FLAG_GUIDE_KEY, keyName } from '../core/controls';
 import { FLAG_LOCK_TIME, PICKUP_INFO, TANK_ORDER, TANKS, WEAPON_ORDER, WEAPONS, type PickupKind } from '../game/data';
-import { FENCE_DOWN_TIME, KILL_SHIELD_TIME, SHIELD_DOWN_TIME } from '../game/defences';
+import { CHICKEN_BOOST_TIME, FENCE_DOWN_TIME, KEY_LOCK_TIME, KILL_SHIELD_TIME } from '../game/defences';
 import { button, h } from './dom';
 import type { AppApi, Screen } from './types';
 
@@ -8,9 +8,10 @@ function defenceSteps(): HTMLElement {
   return h(
     'ol',
     null,
-    h('li', null, h('strong', null, 'Open the electric fence. '), `Pop all the balloons in that base's colour or run over its chicken, as shown on the base label and minimap. The fence opens for ${FENCE_DOWN_TIME} seconds. Shots can cross it even while it is active.`),
-    h('li', null, h('strong', null, 'Disable the magnetic flag shield. '), `Destroy that tank once to drop the shield for ${KILL_SHIELD_TIME} seconds, or shoot both of the glowing shield generators to drop it for ${SHIELD_DOWN_TIME} seconds.`),
-    h('li', null, h('strong', null, 'Grab the flag and drive it home. '), 'Enter while the defences are down. Touching an active enemy fence from outside or an active flag shield destroys your tank.'),
+    h('li', null, h('strong', null, 'Find the one raid key. '), 'Shoot crates marked with a question mark, then drive over the key. If a rival has it, destroy their tank and recover the dropped key.'),
+    h('li', null, h('strong', null, 'Insert the key. '), "Drive over the lock outside an enemy fence. This exposes both of that base's generators, but the fence stays live."),
+    h('li', null, h('strong', null, 'Shoot both generators. '), `You have ${KEY_LOCK_TIME} seconds after inserting the key. Shoot from outside the fence to open it and drop the magnetic shield for ${FENCE_DOWN_TIME} seconds.`),
+    h('li', null, h('strong', null, 'Bring the flag home. '), 'Drive in while the breach is open, grab the flag and take it to your base. The key returns to the arena when the raid ends.'),
   );
 }
 
@@ -27,7 +28,7 @@ export function flagGuideScreen(defences: boolean, close: () => void): Screen {
           ? defenceSteps()
           : h('p', null, 'Base defences are off in this battle. Drive over the enemy flag, then bring it back to your base.'),
         h('p', { class: 'dim' }, `Flags cannot be taken in the first ${FLAG_LOCK_TIME} seconds or while their owner is guarding the base circle.`),
-        defences ? h('p', { class: 'dim' }, 'Use the cannon and switch Turret aim to Manual in the pause menu to shoot balloons or generators. Auto only targets tanks.') : null,
+        defences ? h('p', { class: 'dim' }, `Active defences are lethal. Destroying the owner drops the shield for ${KILL_SHIELD_TIME} seconds but never opens the fence. Switch Turret aim to Manual in the pause menu to shoot crates and generators.`) : null,
       ),
       button('CLOSE GUIDE', close, 'primary'),
     ),
@@ -93,6 +94,7 @@ export function helpScreen(app: AppApi): Screen {
           h('li', null, 'Carrying a flag slows you a little. Arrows on the screen point home, and to whoever has your flag.'),
           h('li', null, 'Crates can be blown apart and sometimes hide a bonus. Mud slows you down; water, lava and chasms are impassable, but shots fly over them.'),
           h('li', null, 'Bumpers (the round blue posts) throw tanks back and deflect shots.'),
+          h('li', null, `Drive up to a chicken to rescue it for ${CHICKEN_BOOST_TIME} seconds of Turbo. Chickens are optional bonuses, not part of flag raids.`),
         ),
         h('h2', null, 'Base defences'),
         h('p', { class: 'dim' }, `On unless switched off in the battle setup. During a battle, press ${keyName(FLAG_GUIDE_KEY)} or choose FLAG SHIELD GUIDE from the pause menu to review these steps.`),
@@ -107,7 +109,7 @@ export function helpScreen(app: AppApi): Screen {
         h('h2', null, 'Game pad'),
         h('table', { class: 'keys' }, ...pad.map(([k, d]) => h('tr', null, h('td', null, h('kbd', null, k)), h('td', null, d)))),
         h('h2', null, 'Turret aim: auto or manual'),
-        h('p', null, "Every player chooses in battle setup or in the pause menu. AUTO: the turret tracks enemy tanks only (brackets show the target), ignoring all manual aim input. MANUAL: aim with the mouse, the turret keys or the right stick. Choose Manual to line up shots at balloons and shield generators."),
+        h('p', null, 'Every player chooses in battle setup or in the pause menu. AUTO: the turret tracks enemy tanks only (brackets show the target), ignoring manual aim input. MANUAL: use the mouse, the turret keys or the right stick to aim at crates and generators.'),
         h('h2', null, 'Night mode'),
         h('p', null, 'Fight in the dark, by headlights, lamps and the glow of your base (SETTINGS, the battle setup or the pause menu). Explosions, shots, bonuses and lava light up the night.'),
       ),

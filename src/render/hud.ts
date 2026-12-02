@@ -1,10 +1,13 @@
 import { FLAG_GUIDE_KEY, keyName } from '../core/controls';
 import { clamp } from '../core/math';
 import { STICK_RADIUS, TouchControls } from '../core/touch';
+import { CRATE } from '../game/arena';
 import { FLAG_LOCK_TIME, WEAPON_ORDER, WEAPONS } from '../game/data';
+import type { Match } from '../game/match';
 import type { Tank } from '../game/tank';
 import { drawArenaMap } from './arenaArt';
 import { healthColor, rgba } from './color';
+import { drawKeyIcon, KEY_COLOR } from './defenceArt';
 import type { SplitLayout } from './layout';
 import type { AimInfo, Cam, MatchView } from './view';
 
@@ -26,7 +29,8 @@ export function drawPlayerHud(ctx: CanvasRenderingContext2D, view: MatchView, ca
   const touch = !!aim.touch?.active;
 
   if (me) {
-    drawPlayerPanel(ctx, me, 8, 8, ui, aim.auto);
+    const key = m.raidKey;
+    drawPlayerPanel(ctx, me, 8, 8, ui, aim.auto, key?.state === 'carried' && key.tank === me.id);
     drawWeaponBar(ctx, me, w, h, ui, touch);
     drawArrows(ctx, view, cam, w, h);
   }
@@ -72,17 +76,6 @@ export function drawSharedHud(ctx: CanvasRenderingContext2D, view: MatchView, W:
     ctx.fillStyle = '#ffd23f';
     ctx.fillText(`FLAGS UNLOCK IN ${Math.ceil(FLAG_LOCK_TIME - m.time)}`, W / 2, 38 * ui + top);
   }
-  if (m.defences.length && !m.over) {
-    const text = touch ? 'PAUSE: FLAG GUIDE' : FLAG_GUIDE_HINT;
-    const y = top + (m.time < FLAG_LOCK_TIME ? 55 : 38) * ui;
-    ctx.font = `bold ${11 * ui}px ${FONT}`;
-    ctx.lineWidth = 3;
-    ctx.strokeStyle = '#0a0d16';
-    ctx.fillStyle = '#f2f5ff';
-    ctx.strokeText(text, W / 2, y);
-    ctx.fillText(text, W / 2, y);
-  }
-
   if (layout.spare) {
     // Three players: the free cell holds a big minimap and the roster.
     const s = layout.spare;
@@ -96,7 +89,7 @@ export function drawSharedHud(ctx: CanvasRenderingContext2D, view: MatchView, W:
   const mh = (mw * m.arena.h) / m.arena.w;
   if (views === 1) {
     // On a narrow screen the weapon bar needs the whole bottom: the map goes above it.
-    drawMinimap(ctx, view, W - mw - 8, H - mh - (W < 760 ? 64 : 8), mw);
+    drawMinimap(ctx, view, W - mw - 8, H - mh - (W < 760 ? 64 : 8), mw, touch);
   } else {
     // Where the views meet.
     const stacked = layout.views[0]!.x === layout.views[1]!.x;
@@ -155,7 +148,28 @@ function panel(ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h
   ctx.stroke();
 }
 
-function drawPlayerPanel(ctx: CanvasRenderingContext2D, t: Tank, x: number, y: number, ui: number, auto: boolean | undefined): void {
+function raidStatus(m: Match): string {
+  const key = m.raidKey;
+  switch (key?.state) {
+    case 'hidden':
+      return 'SEARCH ? CRATES';
+    case 'loose':
+      return 'KEY ON THE GROUND';
+    case 'carried':
+      return `${m.tanks[key.tank]!.name} HAS KEY`;
+    case 'inserted': {
+      const d = m.defences[key.team]!;
+      const gens = d.gens.filter((g) => g.alive).length;
+      return d.fenceUp
+        ? `${gens} GEN LEFT / ${Math.ceil(key.expiresAt - m.time)}s`
+        : `BREACH OPEN / ${Math.ceil(d.fenceT)}s`;
+    }
+    default:
+      return '';
+  }
+}
+
+function drawPlayerPanel(ctx: CanvasRenderingContext2D, t: Tank, x: number, y: number, ui: number, auto: boolean | undefined, hasKey: boolean): void {
   const pw = 250 * ui;
   const ph = 74 * ui;
   panel(ctx, x, y, pw, ph);
@@ -192,6 +206,7 @@ function drawPlayerPanel(ctx: CanvasRenderingContext2D, t: Tank, x: number, y: n
 
   // Status effects.
   const status: [string, string][] = [];
+  if (hasKey) status.push(['RAID KEY', KEY_COLOR]);
   if (t.carrying >= 0) status.push(['FLAG', '#ffd23f']);
   if (t.shieldT > 0) status.push([`SHIELD ${Math.ceil(t.shieldT)}`, '#37d4ff']);
   if (t.boostT > 0) status.push([`TURBO ${Math.ceil(t.boostT)}`, '#ff7a1a']);
@@ -337,7 +352,7 @@ function drawRoster(ctx: CanvasRenderingContext2D, view: MatchView, right: numbe
 }
 
 /** The minimap, `mw` wide with its top left corner at (x, y). */
-function drawMinimap(ctx: CanvasRenderingContext2D, view: MatchView, x: number, y: number, mw: number): void {
+function drawMinimap(ctx: CanvasRenderingContext2D, view: MatchView, x: number, y: number, mw: number, touch = false): void {
   const m = view.match;
   const a = m.arena;
   const mh = (mw * a.h) / a.w;
@@ -358,7 +373,7 @@ function drawMinimap(ctx: CanvasRenderingContext2D, view: MatchView, x: number, 
   ctx.strokeRect(x, y, mw, mh);
   const sx = mw / a.w;
   const sy = mh / a.h;
-  // Fences, generators, balloons, chickens and bumpers.
+  // Fences, locks, generators and bonus chickens.
   for (const d of m.defences) {
     if (m.tanks[d.team]!.out) continue;
     const color = m.tanks[d.team]!.color;
@@ -367,26 +382,22 @@ function drawMinimap(ctx: CanvasRenderingContext2D, view: MatchView, x: number, 
     ctx.beginPath();
     ctx.ellipse(x + d.base.x * sx, y + d.base.y * sy, d.ringR * sx, d.ringR * sy, 0, 0, Math.PI * 2);
     ctx.stroke();
+    ctx.strokeStyle = color;
+    ctx.lineWidth = 1.5;
+    ctx.strokeRect(x + d.lock.x * sx - 2, y + d.lock.y * sy - 2, 4, 4);
     for (const g of d.gens) {
       if (!g.alive) continue;
-      ctx.fillStyle = '#6fe6ff';
+      ctx.fillStyle = m.generatorsExposed(d.team) ? KEY_COLOR : '#6fe6ff';
       ctx.fillRect(x + g.x * sx - 1.5, y + g.y * sy - 1.5, 3, 3);
     }
-    if (!d.fenceUp) continue;
-    for (const b of d.balloons) {
-      if (!b.alive) continue;
-      ctx.fillStyle = color;
-      ctx.beginPath();
-      ctx.arc(x + b.x * sx, y + b.y * sy, 2.5, 0, Math.PI * 2);
-      ctx.fill();
-    }
-    if (d.task === 'chicken' && d.chicken?.alive) {
-      ctx.fillStyle = '#fff';
-      ctx.strokeStyle = color;
-      ctx.beginPath();
-      ctx.arc(x + d.chicken.x * sx, y + d.chicken.y * sy, 2.5, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.stroke();
+  }
+  ctx.fillStyle = '#fff';
+  for (const ch of m.chickens) if (ch.alive) ctx.fillRect(x + ch.x * sx - 1, y + ch.y * sy - 1, 2, 2);
+  const key = m.raidKey;
+  if (key?.state === 'hidden') {
+    ctx.strokeStyle = KEY_COLOR;
+    for (const c of m.keyCaches) {
+      if (a.grid[c.tile] === CRATE) ctx.strokeRect(x + c.x * sx - 2, y + c.y * sy - 2, 4, 4);
     }
   }
   ctx.fillStyle = 'rgba(160,220,255,0.6)';
@@ -422,6 +433,20 @@ function drawMinimap(ctx: CanvasRenderingContext2D, view: MatchView, x: number, 
       ctx.lineWidth = 1.5;
       ctx.stroke();
     }
+  }
+  if (key && key.state !== 'hidden') {
+    const position = key.state === 'loose' ? key : key.state === 'carried' ? m.tanks[key.tank]! : m.defences[key.team]!.lock;
+    drawKeyIcon(ctx, x + position.x * sx, y + position.y * sy - 3, 7);
+  }
+  if (key && !m.over) {
+    panel(ctx, x, y - 39, mw, 36);
+    ctx.font = `bold 11px ${FONT}`;
+    ctx.textAlign = 'center';
+    ctx.fillStyle = KEY_COLOR;
+    ctx.fillText(raidStatus(m), x + mw / 2, y - 24, mw - 10);
+    ctx.font = `bold 10px ${FONT}`;
+    ctx.fillStyle = '#f2f5ff';
+    ctx.fillText(touch ? 'PAUSE: FLAG GUIDE' : FLAG_GUIDE_HINT, x + mw / 2, y - 10, mw - 10);
   }
   // The part of the arena each view shows.
   for (const c of view.cams) {
