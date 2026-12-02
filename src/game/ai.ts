@@ -11,6 +11,9 @@ type GoalKind = 'home' | 'chase' | 'return' | 'pickup' | 'flag' | 'task' | 'hunt
 /** Something to shoot that is not a tank: a balloon or a shield generator. */
 type Objective = { x: number; y: number; alive: boolean };
 
+// Close enough to hit a small stationary target with the cannon's spread.
+const OBJECTIVE_RANGE = 440;
+
 /** How each difficulty plays: aiming error (rad), reaction time (s), how much it leads a moving target, thinking interval (s). */
 const SKILL = [
   { aimErr: 0.2, react: 0.75, lead: 0.35, think: 0.6, fireRange: 0.75 },
@@ -69,9 +72,15 @@ export class TankAI {
       this.strafeT = this.rng.range(1.2, 3);
       this.strafe = this.rng.sign();
     }
-    if (this.thinkT <= 0) {
+    if (this.thinkT <= 0 || this.objective?.alive === false) {
       this.thinkT = skill.think * this.rng.range(0.8, 1.2);
       this.think(m, t);
+    }
+
+    const objective = this.objective;
+    if (objective?.alive && this.canShootObjective(m, t, objective)) {
+      this.shootObjective(t, objective);
+      return;
     }
 
     const target = this.pickTarget(m, t);
@@ -141,7 +150,8 @@ export class TankAI {
         const inside = Math.hypot(t.x - d.base.x, t.y - d.base.y) < d.ringR;
         if (m.fenceUp(d.team) && !inside) {
           if (d.task === 'chicken' && d.chicken?.alive) return set('task', d.chicken, -1, null, d.chicken);
-          const b = nearest(d.balloons.filter((k) => k.alive), t, Infinity);
+          const balloons = d.balloons.filter((k) => k.alive);
+          const b = nearest(balloons.filter((k) => this.canShootObjective(m, t, k)), t, Infinity) ?? nearest(balloons, t, Infinity);
           if (b) return set('task', b, -1, b);
         } else if (m.shieldUp(d.team)) {
           const g = nearest(d.gens.filter((k) => k.alive), t, Infinity);
@@ -321,6 +331,22 @@ export class TankAI {
 
   // -------------------------------------------------------------------------------------------------------------------
 
+  private canShootObjective(m: Match, t: Tank, target: Objective): boolean {
+    const d = Math.hypot(target.x - t.x, target.y - t.y);
+    return d >= t.muzzleDistance && d <= OBJECTIVE_RANGE && m.clearProjectileLane(t, target);
+  }
+
+  private shootObjective(t: Tank, target: Objective): void {
+    const c = t.control;
+    const aim = Math.atan2(target.y - t.y, target.x - t.x);
+    // Let the tank settle so its movement does not carry the shell past the target.
+    c.throttle = 0;
+    c.turn = 0;
+    c.selectWeapon = 'cannon';
+    c.aim = aim;
+    c.fire = t.speed < 8 && Math.abs(wrapAngle(t.turret - aim)) < 0.01;
+  }
+
   private chooseWeapon(m: Match, t: Tank, target: Tank, d: number, los: boolean): WeaponId {
     const has = (w: WeaponId) => t.ammo[w] > 0;
     if (!los) return has('mortar') ? 'mortar' : 'cannon';
@@ -363,21 +389,6 @@ export class TankAI {
       }
     }
 
-    const obj = this.objective;
-    if (!target && obj?.alive) {
-      const d = Math.hypot(obj.x - t.x, obj.y - t.y);
-      if (d < 520 && lineOfSight(m.arena, t.x, t.y, obj.x, obj.y)) {
-        const w: WeaponId = t.ammo.minigun > 0 ? 'minigun' : t.ammo.ricochet > 0 ? 'ricochet' : 'cannon';
-        if (w !== t.weapon) c.selectWeapon = w;
-        const aim = Math.atan2(obj.y - t.y, obj.x - t.x) + this.aimErr * 0.5;
-        c.aim = aim;
-        c.aimDist = d;
-        const muzzleX = t.x + Math.cos(t.turret) * (t.radius + 14);
-        const muzzleY = t.y + Math.sin(t.turret) * (t.radius + 14);
-        c.fire = Math.abs(wrapAngle(t.turret - aim)) < 0.12 && !blocksShot(tileAt(m.arena, muzzleX, muzzleY));
-        return;
-      }
-    }
     if (!target) {
       // Nothing to shoot: look where we are going.
       c.aim = Math.atan2(t.vy, t.vx);

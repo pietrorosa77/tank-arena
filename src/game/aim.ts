@@ -17,20 +17,21 @@ export interface AssistAim {
 
 /**
  * Turret aim assist for players who drive with the keys and have no hand free to aim: the turret locks on to the enemy in
- * sight that is nearest, favouring the one in front of the hull, and leads it a little; with nobody in sight it faces where the
- * tank is heading. The mortar may lock on to enemies behind walls, since it lobs over them.
+ * sight that is nearest, favouring the one in front of the hull, and leads it a little. Direct shots need a clear lane;
+ * the mortar may lock on to enemies behind cover. With no valid target the turret faces where the tank is heading.
  */
 export function assistAim(m: Match, t: Tank): AssistAim {
   let best: Tank | null = null;
   let bestScore = Infinity;
+  const w = WEAPONS[t.weapon];
   for (const o of m.tanks) {
     if (o === t || !o.alive) continue;
     const dx = o.x - t.x;
     const dy = o.y - t.y;
     const d = Math.hypot(dx, dy);
     if (d > ASSIST_RANGE) continue;
-    const lob = t.weapon === 'mortar' && d < WEAPONS.mortar.range;
-    if (!lob && !lineOfSight(m.arena, t.x, t.y, o.x, o.y)) continue;
+    const clear = w.speed > 0 ? m.clearProjectileLane(t, o) : lineOfSight(m.arena, t.x, t.y, o.x, o.y);
+    if (!clear && !(t.weapon === 'mortar' && d < w.range)) continue;
     const off = Math.abs(wrapAngle(Math.atan2(dy, dx) - t.angle));
     const score = d * (1 + off * 0.5);
     if (score < bestScore) {
@@ -39,7 +40,6 @@ export function assistAim(m: Match, t: Tank): AssistAim {
     }
   }
   if (!best) return { target: -1, angle: t.angle, dist: 320 };
-  const w = WEAPONS[t.weapon];
   const d = Math.hypot(best.x - t.x, best.y - t.y);
   const time = w.speed > 0 ? d / w.speed : t.weapon === 'mortar' ? 0.55 + d / 700 : 0;
   const ax = best.x + best.vx * time * 0.6;

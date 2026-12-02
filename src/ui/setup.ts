@@ -319,7 +319,7 @@ export function setupScreen(app: AppApi, humans?: number): Screen {
 
 /** The turret aim choice, with what turns the turret by hand. */
 function aimLabel(aim: AimMode, scheme: Scheme): string {
-  if (aim === 'auto') return 'Auto (locks on)';
+  if (aim === 'auto') return 'Auto (enemy tanks only)';
   if (scheme === 'keyboard') return 'Manual (mouse or Z / C)';
   const k = keysOf(scheme);
   if (!k) return 'Manual (right stick)';

@@ -17,7 +17,7 @@ export function titleScreen(app: AppApi): Screen {
       button('HOW TO PLAY', () => app.openHelp()),
       button('SETTINGS', () => app.openSettings()),
     ),
-    h('div', { class: 'footer' }, app.touchDevice() ? 'Left thumb drives, right thumb aims and fires.' : 'WASD drive · mouse aims · click fires · Q/E or wheel switch weapons · Esc pauses · game pads work too'),
+    h('div', { class: 'footer' }, app.touchDevice() ? 'Left thumb drives. Right thumb fires, and aims in Manual mode.' : 'WASD drive · click or Space fires · choose Auto or Manual aim in setup · game pads work too'),
   );
   return { el };
 }

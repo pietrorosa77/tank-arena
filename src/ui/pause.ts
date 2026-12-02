@@ -28,6 +28,7 @@ export function pauseScreen(app: AppApi): Screen {
       'div',
       { class: 'menu' },
       button('RESUME', () => app.resume(), 'primary'),
+      button('FLAG SHIELD GUIDE', () => app.openFlagGuide()),
       button('RESTART BATTLE', () => app.restart()),
       night,
       ...aims,

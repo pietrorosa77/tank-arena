@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { BALLOONS, FENCE_DOWN_TIME, GEN_HP, KILL_SHIELD_TIME, SHIELD_DOWN_TIME, SHIELD_R } from '../src/game/defences';
+import { FLAG_LOCK_TIME } from '../src/game/data';
+import { BALLOONS, BUMPER_R, FENCE_DOWN_TIME, GEN_HP, KILL_SHIELD_TIME, SHIELD_DOWN_TIME, SHIELD_R } from '../src/game/defences';
 import { Match, STEP, type MatchSetup } from '../src/game/match';
 import type { Tank } from '../src/game/tank';
 
@@ -166,6 +167,45 @@ describe('base defences', () => {
     steps(m, SHIELD_DOWN_TIME + 0.1);
     expect(m.shieldUp(0)).toBe(true);
     expect(d.gens.every((g) => g.alive && g.hp === GEN_HP)).toBe(true);
+  });
+});
+
+describe('CPU balloon tasks', () => {
+  function raid() {
+    const m = idle({ seed: 4, count: 2, players: [{ name: 'Defender', model: 'bulldog', color: 0 }] });
+    m.time = FLAG_LOCK_TIME;
+    m.arena.grid.fill(0);
+    m.bumpers.length = 0;
+    const x = m.arena.w / 2;
+    const y = m.arena.h / 2;
+    const owner = m.tanks[0]!;
+    const cpu = m.tanks[1]!;
+    Object.assign(owner, { x, y: y + 310 });
+    Object.assign(cpu, { x, y, angle: 0, turret: 0, cooldown: 0 });
+    const defence = m.defences[owner.id]!;
+    defence.task = 'balloons';
+    defence.chicken = null;
+    return { m, cpu, defence, x, y };
+  }
+
+  it('finishes the balloon task even with the defending tank in sight', () => {
+    const { m, cpu, defence, x, y } = raid();
+    defence.balloons = [-60, 0, 60].map((dy) => ({ x: x + 180, y: y + dy, alive: true, phase: 0 }));
+    steps(m, 3.5);
+    const pops = m.events.filter((e) => e.type === 'pop' && e.by === cpu.id && e.team === defence.team);
+    expect(pops).toHaveLength(3);
+    expect(m.fenceUp(defence.team)).toBe(false);
+  });
+
+  it('pops a clear balloon before a closer one that a bumper blocks', () => {
+    const { m, cpu, defence, x, y } = raid();
+    const blocked = { x: x + 120, y, alive: true, phase: 0 };
+    const open = { x: x + 180, y: y - 120, alive: true, phase: 0 };
+    m.bumpers.push({ x: x + 65, y, r: BUMPER_R, flash: 0 });
+    defence.balloons = [blocked, open];
+    steps(m, 1);
+    expect(m.events.find((e) => e.type === 'pop')).toMatchObject({ by: cpu.id, x: open.x, y: open.y });
+    expect(blocked.alive).toBe(true);
   });
 });
 

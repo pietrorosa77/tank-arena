@@ -385,9 +385,14 @@ p {
   }
 }
 
-.help ul {
+.help ul,
+.help ol {
   padding-left: 20px;
   line-height: 1.5;
+}
+
+.flag-guide .card {
+  width: min(600px, 100%);
 }
 
 table {

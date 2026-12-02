@@ -1,4 +1,4 @@
-import { clamp, wrapAngle, type Vec2 } from '../core/math';
+import { clamp, pointSegmentDist2, wrapAngle, type Vec2 } from '../core/math';
 import { hashInts, Rng } from '../core/rng';
 import { TankAI } from './ai';
 import {
@@ -127,6 +127,7 @@ const BASE_CAPTURE = 40;
 export const BASE_GUARD = 46;
 const RESPAWN_TIME = 3;
 const MAX_MINES = 5;
+const PROP_SHOT_MARGIN = 3;
 /** A match that nobody wins ends after this long; the tank with the most armour left wins it. */
 export const MATCH_TIME_LIMIT = 600;
 /** How long the reflector sends shots back. */
@@ -313,7 +314,7 @@ export class Match {
     if (!c.fire || t.cooldown > 0) return;
     const w = WEAPONS[t.weapon];
     if (t.ammo[t.weapon] <= 0) return;
-    const barrel = t.radius + 12;
+    const barrel = t.muzzleDistance;
     const mx = t.x + Math.cos(t.turret) * barrel;
     const my = t.y + Math.sin(t.turret) * barrel;
     // A barrel poking into a wall fires into the wall.
@@ -592,6 +593,15 @@ export class Match {
     return !!d && !this.tanks[team]!.out && d.fenceUp;
   }
 
+  /** Clear lane for a direct projectile, including the bumpers and generators that can intercept it. */
+  clearProjectileLane(from: Tank, to: Vec2): boolean {
+    if (!lineOfSight(this.arena, from.x, from.y, to.x, to.y)) return false;
+    const blocks = (p: Vec2, r: number) =>
+      p !== to && pointSegmentDist2(p.x, p.y, from.x, from.y, to.x, to.y) <= (r + PROP_SHOT_MARGIN) ** 2;
+    if (this.bumpers.some((b) => blocks(b, b.r))) return false;
+    return !this.defences.some((d) => d.team !== from.id && d.gens.some((g) => g.alive && blocks(g, GEN_R)));
+  }
+
   /** Whether a tank of team `me` and radius `r` at (x, y) would be blown up by an enemy fence or shield. */
   deadlyAt(me: number, x: number, y: number, r: number): boolean {
     for (const d of this.defences) {
@@ -679,7 +689,7 @@ export class Match {
       const dx = p.x - b.x;
       const dy = p.y - b.y;
       const d = Math.hypot(dx, dy);
-      if (d > b.r + 3) continue;
+      if (d > b.r + PROP_SHOT_MARGIN) continue;
       if (p.weapon === 'flamer') return 'dead';
       const nx = dx / (d || 1);
       const ny = dy / (d || 1);
@@ -699,14 +709,14 @@ export class Match {
     for (const d of this.defences) {
       if (d.team === p.owner) continue;
       for (const g of d.gens) {
-        if (!g.alive || Math.hypot(p.x - g.x, p.y - g.y) > GEN_R + 3) continue;
+        if (!g.alive || Math.hypot(p.x - g.x, p.y - g.y) > GEN_R + PROP_SHOT_MARGIN) continue;
         if (p.weapon === 'rockets' || p.weapon === 'frost') this.explode(px, py, WEAPONS[p.weapon].splash, p.damage * 0.6, p.owner, p.weapon);
         this.hitGenerator(d, g, p.weapon === 'flamer' ? p.damage * 2 : p.damage, p.owner);
         return 'dead';
       }
       if (!d.fenceUp) continue;
       for (const b of d.balloons) {
-        if (!b.alive || Math.hypot(p.x - b.x, p.y - b.y) > BALLOON_R + 3) continue;
+        if (!b.alive || Math.hypot(p.x - b.x, p.y - b.y) > BALLOON_R + PROP_SHOT_MARGIN) continue;
         this.popBalloon(d, b, p.owner);
         return 'dead';
       }

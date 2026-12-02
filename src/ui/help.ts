@@ -1,13 +1,46 @@
+import { FLAG_GUIDE_KEY, keyName } from '../core/controls';
 import { FLAG_LOCK_TIME, PICKUP_INFO, TANK_ORDER, TANKS, WEAPON_ORDER, WEAPONS, type PickupKind } from '../game/data';
+import { FENCE_DOWN_TIME, KILL_SHIELD_TIME, SHIELD_DOWN_TIME } from '../game/defences';
 import { button, h } from './dom';
 import type { AppApi, Screen } from './types';
+
+function defenceSteps(): HTMLElement {
+  return h(
+    'ol',
+    null,
+    h('li', null, h('strong', null, 'Open the electric fence. '), `Pop all the balloons in that base's colour or run over its chicken, as shown on the base label and minimap. The fence opens for ${FENCE_DOWN_TIME} seconds. Shots can cross it even while it is active.`),
+    h('li', null, h('strong', null, 'Disable the magnetic flag shield. '), `Destroy that tank once to drop the shield for ${KILL_SHIELD_TIME} seconds, or shoot both of the glowing shield generators to drop it for ${SHIELD_DOWN_TIME} seconds.`),
+    h('li', null, h('strong', null, 'Grab the flag and drive it home. '), 'Enter while the defences are down. Touching an active enemy fence from outside or an active flag shield destroys your tank.'),
+  );
+}
+
+export function flagGuideScreen(defences: boolean, close: () => void): Screen {
+  return {
+    el: h(
+      'div',
+      { class: 'screen help flag-guide' },
+      h('h1', null, 'FLAG SHIELD GUIDE'),
+      h(
+        'div',
+        { class: 'card' },
+        defences
+          ? defenceSteps()
+          : h('p', null, 'Base defences are off in this battle. Drive over the enemy flag, then bring it back to your base.'),
+        h('p', { class: 'dim' }, `Flags cannot be taken in the first ${FLAG_LOCK_TIME} seconds or while their owner is guarding the base circle.`),
+        defences ? h('p', { class: 'dim' }, 'Use the cannon and switch Turret aim to Manual in the pause menu to shoot balloons or generators. Auto only targets tanks.') : null,
+      ),
+      button('CLOSE GUIDE', close, 'primary'),
+    ),
+    back: close,
+  };
+}
 
 export function helpScreen(app: AppApi): Screen {
   const touch = app.touchDevice();
   const keys: [string, string][] = touch
     ? [
         ['Left thumb', 'Drive: the tank heads where you push'],
-        ['Right thumb', 'Aim the turret; push far to fire'],
+        ['Right thumb', 'Aim in Manual mode; push far to fire in either mode'],
         ['WEAPON button', 'Switch to the next weapon'],
         ['II button', 'Pause'],
       ]
@@ -15,11 +48,12 @@ export function helpScreen(app: AppApi): Screen {
         ['W / S or ↑ / ↓', 'Forwards / backwards'],
         ['A / D or ← / →', 'Turn the hull'],
         ['Space, Enter or left click', 'Fire'],
-        ['Mouse', 'Aim the turret (the mortar lands where you point)'],
-        ['Z / C', 'Turn the turret by hand'],
+        ['Mouse', 'Aim in Manual mode (the mortar lands where you point)'],
+        ['Z / C', 'Turn the turret in Manual mode'],
         ['Q / E, mouse wheel', 'Previous / next weapon'],
         ['1 … 0', 'Pick a weapon'],
         ['Esc or P', 'Pause'],
+        [keyName(FLAG_GUIDE_KEY), 'Open the flag shield guide during a battle'],
         ['M', 'Sound on / off'],
       ];
   // Several people on one keyboard: each has a corner of it.
@@ -32,7 +66,7 @@ export function helpScreen(app: AppApi): Screen {
   const pad: [string, string][] = [
     ['Left stick', 'Drive: the tank heads where you push'],
     ['D-pad', 'Forwards / backwards, turn the hull'],
-    ['Right stick', 'Aim the turret (push further to lob the mortar further)'],
+    ['Right stick', 'Aim in Manual mode (push further to lob the mortar further)'],
     ['RT, LT or A', 'Fire'],
     ['LB / RB (or X / Y)', 'Previous / next weapon'],
     ['START', 'Pause (and resume)'],
@@ -61,15 +95,9 @@ export function helpScreen(app: AppApi): Screen {
           h('li', null, 'Bumpers (the round blue posts) throw tanks back and deflect shots.'),
         ),
         h('h2', null, 'Base defences'),
-        h('p', { class: 'dim' }, 'On unless switched off in the battle setup. To steal a flag you need the fence and the shield of its base both down.'),
-        h(
-          'ul',
-          null,
-          h('li', null, 'ELECTRIC FENCE: a ring around every base. An enemy touching it from outside blows up at once (a tank already inside can always drive out, and the owner passes freely). Shots fly over it.'),
-          h('li', null, 'To open a fence, do its task out in the arena: pop its three balloons (in the colour of the base), or run over its chicken. The fence stays down 45 seconds, then comes back up with a new task. The label over each base says what it needs.'),
-          h('li', null, 'FLAG SHIELD: a dome over the flag; an enemy bumping into it blows up. It goes down for 30 seconds every time its owner is destroyed, and for 45 seconds when you destroy both of the base\'s generators (the glowing pylons beaming power to it).'),
-          h('li', null, 'The roster shows each base\'s fence (the bolt) and shield (the dome): bright when up.'),
-        ),
+        h('p', { class: 'dim' }, `On unless switched off in the battle setup. During a battle, press ${keyName(FLAG_GUIDE_KEY)} or choose FLAG SHIELD GUIDE from the pause menu to review these steps.`),
+        defenceSteps(),
+        h('p', null, 'You can pass through your own fence, and a tank already inside can leave. A bright bolt or dome in the roster means that defence is up.'),
         h('h2', null, 'Controls'),
         h('p', { class: 'dim' }, 'Choose keyboard or game pad in the battle setup (the Controls row of each player), which also lists what every key does. During a battle the pause menu shows them again.'),
         h('table', { class: 'keys' }, ...keys.map(([k, d]) => h('tr', null, h('td', null, h('kbd', null, k)), h('td', null, d)))),
@@ -79,7 +107,7 @@ export function helpScreen(app: AppApi): Screen {
         h('h2', null, 'Game pad'),
         h('table', { class: 'keys' }, ...pad.map(([k, d]) => h('tr', null, h('td', null, h('kbd', null, k)), h('td', null, d)))),
         h('h2', null, 'Turret aim: auto or manual'),
-        h('p', null, "Every player chooses (in the battle setup, or in the pause menu during a battle). AUTO: the turret locks on to the nearest enemy you can see (brackets show which), so on a keyboard you only drive and fire; the mouse, a pad's right stick or the turret keys still take over for a moment whenever you use them. MANUAL: the turret only moves when you aim it, with the mouse, the turret keys or the right stick."),
+        h('p', null, "Every player chooses in battle setup or in the pause menu. AUTO: the turret tracks enemy tanks only (brackets show the target), ignoring all manual aim input. MANUAL: aim with the mouse, the turret keys or the right stick. Choose Manual to line up shots at balloons and shield generators."),
         h('h2', null, 'Night mode'),
         h('p', null, 'Fight in the dark, by headlights, lamps and the glow of your base (SETTINGS, the battle setup or the pause menu). Explosions, shots, bonuses and lava light up the night.'),
       ),

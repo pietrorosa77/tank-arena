@@ -26,6 +26,7 @@ export interface AppApi {
   /** The battle setup, with that many people chosen to play (1 to 4) when given. */
   openSetup(humans?: number): void;
   openHelp(): void;
+  openFlagGuide(): void;
   openSettings(): void;
   /** Closes the overlay on top (help, settings) and goes back to the screen under it. */
   closeOverlay(): void;

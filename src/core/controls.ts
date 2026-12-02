@@ -12,6 +12,8 @@ export const SCHEMES: Scheme[] = ['keyboard', 'wasd', 'arrows', 'ijkl', 'numpad'
 export const SOLO_SCHEMES: Scheme[] = ['keyboard', 'pad1', 'pad2', 'pad3', 'pad4'];
 export const SHARED_SCHEMES: Scheme[] = ['wasd', 'arrows', 'ijkl', 'numpad', 'pad1', 'pad2', 'pad3', 'pad4'];
 
+export const FLAG_GUIDE_KEY = 'KeyF';
+
 export interface KeySet {
   up: string[];
   down: string[];
@@ -20,7 +22,7 @@ export interface KeySet {
   fire: string[];
   prev: string[];
   next: string[];
-  /** Turning the turret by hand (it otherwise aims by itself, with the aim assist on). */
+  /** Turning the turret by hand in Manual mode. */
   turretL: string[];
   turretR: string[];
 }
@@ -107,7 +109,7 @@ export function controlsHelp(s: Scheme): [string, string][] {
       ['Drive', 'Left stick (the tank heads where you push), or the d-pad'],
       ['Fire', 'RT, LT or A'],
       ['Weapons', 'LB / RB (or X / Y)'],
-      ['Turret', 'Right stick'],
+      ['Aim (Manual)', 'Right stick'],
       ['Pause', 'START'],
     ];
   }
@@ -116,7 +118,7 @@ export function controlsHelp(s: Scheme): [string, string][] {
       ['Drive', 'W A S D or the arrows'],
       ['Fire', 'SPACE, ENTER or left click'],
       ['Weapons', 'Q / E, the mouse wheel, or 1 … 0'],
-      ['Turret', 'Mouse, or Z / C'],
+      ['Aim (Manual)', 'Mouse, or Z / C'],
       ['Pause', 'ESC or P  ·  M: sound'],
     ];
   }
@@ -125,7 +127,7 @@ export function controlsHelp(s: Scheme): [string, string][] {
     ['Drive', `${keyName(k.up[0]!)} ${keyName(k.left[0]!)} ${keyName(k.down[0]!)} ${keyName(k.right[0]!)}`],
     ['Fire', both(k.fire)],
     ['Weapons', `${keyName(k.prev[0]!)} / ${keyName(k.next[0]!)}`],
-    ['Turret', `${keyName(k.turretL[0]!)} / ${keyName(k.turretR[0]!)}`],
+    ['Aim (Manual)', `${keyName(k.turretL[0]!)} / ${keyName(k.turretR[0]!)}`],
     ['Pause', 'ESC'],
   ];
 }

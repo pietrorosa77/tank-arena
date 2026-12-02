@@ -1,8 +1,9 @@
 import { describe, expect, it } from 'vitest';
-import { KEYSETS, SOLO_KEYS, type KeyScheme } from '../src/core/controls';
+import { FLAG_GUIDE_KEY, KEYSETS, SOLO_KEYS, type KeyScheme } from '../src/core/controls';
 import { loadSettings } from '../src/core/storage';
 import { assistAim } from '../src/game/aim';
 import { TILE, WALL } from '../src/game/arena';
+import { BUMPER_R } from '../src/game/defences';
 import { Match, STEP, type MatchSetup } from '../src/game/match';
 
 const versus = (over: Partial<MatchSetup> = {}): MatchSetup => ({
@@ -53,6 +54,7 @@ describe('aim assist', () => {
   function duel(): Match {
     const m = new Match(versus({ arena: 'urban-rubble', count: 2 }));
     m.arena.grid.fill(0);
+    m.bumpers.length = 0;
     const [a, b] = m.tanks as [NonNullable<(typeof m.tanks)[0]>, NonNullable<(typeof m.tanks)[0]>];
     a.x = 400;
     a.y = 400;
@@ -80,6 +82,16 @@ describe('aim assist', () => {
     expect(aim.angle).toBe(1);
   });
 
+  it('picks the enemy back up after a bumper no longer blocks the shot', () => {
+    const m = duel();
+    const t = m.tanks[0]!;
+    const enemy = m.tanks[1]!;
+    m.bumpers.push({ x: 550, y: 400, r: BUMPER_R, flash: 0 });
+    expect(assistAim(m, t).target).toBe(-1);
+    enemy.y += 100;
+    expect(assistAim(m, t).target).toBe(enemy.id);
+  });
+
   it('lobs the mortar over walls', () => {
     const m = duel();
     const t = m.tanks[0]!;
@@ -91,12 +103,12 @@ describe('aim assist', () => {
 });
 
 describe('controls', () => {
-  it('gives each of the four key sets keys of its own, away from pause and mute', () => {
+  it('gives each key set its own keys without conflicting with battle shortcuts', () => {
     const seen = new Map<string, KeyScheme>();
     for (const [name, set] of Object.entries(KEYSETS) as [KeyScheme, (typeof KEYSETS)[KeyScheme]][]) {
       for (const key of Object.values(set).flat()) {
         expect(seen.get(key), `${key} in ${name} and ${seen.get(key)}`).toBeUndefined();
-        expect(['Escape', 'KeyP', 'KeyM']).not.toContain(key);
+        expect(['Escape', 'KeyP', 'KeyM', FLAG_GUIDE_KEY]).not.toContain(key);
         seen.set(key, name);
       }
     }

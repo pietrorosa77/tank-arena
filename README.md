@@ -25,7 +25,7 @@ It is built the same way as its sibling [Turbo Mayhem](https://github.com/pietro
 
 - **2 to 8 tanks** in the arena: you against 1 to 7 computer tanks, each with its own base and flag.
 - **Split screen for 2 to 4 people** (**MULTIPLAYER** on the title screen): human against human, with computer tanks or none at all. Each player picks a tank, a colour and their controls: one of four corners of the keyboard or a game pad. Two players split the screen in halves, three or four share a 2x2 grid (with three, the free cell holds a big minimap and the standings).
-- **Turret aim, auto or manual**, chosen by each player (in the battle setup, or the pause menu during a battle). **Auto**: the turret locks on to the nearest enemy in sight by itself (brackets show the target), so on a keyboard you only drive and fire; the mouse, a pad's right stick or the turret keys still take over for a moment when you use them. **Manual**: the turret only moves when you aim it.
+- **Turret aim, auto or manual**, chosen by each player (in the battle setup, or the pause menu during a battle). **Auto** tracks only enemy tanks (brackets show the target) and ignores manual aiming input. **Manual** lets you aim at anything, including balloons and shield generators.
 - **Damage you can see**: scorch marks, dents and scratches, a torn-off plate, cracks glowing with embers, blackened paint and finally flames and sparks, as the armour goes.
 - **Two ways to win a duel**: destroy a tank as many times as it has lives (2 to 5, you choose), or steal its flag and drive it onto your own base. The last tank standing wins.
 - **Base defences** (switchable): every base is ringed by an **electric fence** that blows up enemies touching it from outside, opened by doing the base's **task** out in the arena (pop its three **balloons** or **run over its chicken**), and its flag sits under a **magnetic shield** that blows up enemies bumping into it, dropped by destroying the owner or the base's two **shield generators**. See [Base defences](#base-defences).
@@ -39,7 +39,7 @@ It is built the same way as its sibling [Turbo Mayhem](https://github.com/pietro
 - **Lives**: 2 to 5, the number of times a tank must be destroyed to be beaten.
 - **Game pads**: any Xbox, PlayStation or Switch pad, twin-stick style (left stick drives, right stick aims, trigger fires), in the menus too, and it **rumbles** when you are hit or a blast goes off nearby.
 - **Night mode**: battle in the dark, by headlights, lamps on the walls and the floodlights of the bases; explosions, shots, bonuses and lava light up the night (in **SETTINGS**, the battle setup and the pause menu; add `?night` to the address to try it).
-- **Plays on a phone**: twin-stick touch controls (left thumb drives, right thumb aims and fires).
+- **Plays on a phone**: twin-stick touch controls (left thumb drives, right thumb fires, and aims in Manual mode).
 - **A battle behind the menus**: computer tanks fight on the title screen.
 
 ## Quick start
@@ -85,7 +85,7 @@ On unless **BASE DEFENCES** is switched off in the battle setup. To steal a flag
 | **Electric fence**, a ring of posts around the base | Enemies touching it from outside (a tank inside can drive out; the owner passes) | The base's task, out in the arena: pop its 3 balloons, or run over its chicken | 45 s, then back up with a new task |
 | **Flag shield**, a dome over the flag | Enemies bumping into it | Destroy the owner, or destroy both of the base's generators | 30 s after a kill; 45 s after the generators (then rebuilt) |
 
-Shots fly over fences, so you can fight across them and shoot the generators from outside. A label over each base says what it needs, and the roster shows each base's fence (a bolt) and shield (a dome), bright when up. The computer tanks do the tasks too.
+Press **F** during a battle (or open **Flag Shield Guide** in the pause menu) for the steps. Shots fly over fences, so you can fight across them and shoot the generators from outside. Use the cannon in **Manual** aim mode to shoot the puzzle targets. A label over each base says what it needs, and the roster shows each base's fence (a bolt) and shield (a dome), bright when up. Computer tanks stop to shoot from a clear position when carrying out a balloon task.
 
 ## Controls
 
@@ -95,11 +95,12 @@ Each player picks their controls in the battle setup (**Controls**: keyboard or 
 | --- | --- | --- | --- |
 | Drive | **W / S** or **↑ / ↓** forwards / backwards | **Left stick**: the tank heads where you push (or the **d-pad** like the keys) | Left thumb: the tank heads where you push |
 | Turn the hull | **A / D** or **← / →** | | |
-| Aim the turret | **Mouse** or **Z / C** (or by itself, with **Turret aim: Auto**) | **Right stick** (further out lobs the mortar further); by itself when let go, with Auto | Right thumb |
+| Aim the turret (Manual) | **Mouse** or **Z / C** | **Right stick** (further out lobs the mortar further) | Right thumb |
 | Fire | **Space**, **Enter** or **left click** | **RT**, **LT** or **A** | Push the right thumb far out |
 | Previous / next weapon | **Q / E**, **, / .** or the **mouse wheel** | **LB / RB** (or **X / Y**) | **WEAPON** button |
 | Pick a weapon | **1 … 0** | | |
 | Pause | **Esc** or **P** | **START** (again to resume) | **II** button |
+| Flag shield guide | **F** | **Flag Shield Guide** in pause menu | **Flag Shield Guide** in pause menu |
 | Sound on / off | **M** | | |
 
 Alone, you can use both the WASD and the arrow keys. With several people on one keyboard, each has a corner of it:

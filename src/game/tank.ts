@@ -107,6 +107,10 @@ export class Tank {
     return this.model.radius;
   }
 
+  get muzzleDistance(): number {
+    return this.radius + 12;
+  }
+
   get speed(): number {
     return Math.hypot(this.vx, this.vy);
   }

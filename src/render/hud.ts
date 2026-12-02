@@ -1,3 +1,4 @@
+import { FLAG_GUIDE_KEY, keyName } from '../core/controls';
 import { clamp } from '../core/math';
 import { STICK_RADIUS, TouchControls } from '../core/touch';
 import { FLAG_LOCK_TIME, WEAPON_ORDER, WEAPONS } from '../game/data';
@@ -8,6 +9,7 @@ import type { SplitLayout } from './layout';
 import type { AimInfo, Cam, MatchView } from './view';
 
 const FONT = '"Segoe UI", system-ui, sans-serif';
+const FLAG_GUIDE_HINT = `${keyName(FLAG_GUIDE_KEY)}: FLAG GUIDE`;
 
 interface MiniCache {
   canvas: HTMLCanvasElement;
@@ -40,7 +42,7 @@ export function drawPlayerHud(ctx: CanvasRenderingContext2D, view: MatchView, ca
   } else if (me?.out && !m.over && views > 1) {
     banner(ctx, w, h, 'OUT', `Watching ${m.tanks[cam.focus]!.name}`, ui);
   }
-  if (touch) drawTouch(ctx, aim.touch!, w, h);
+  if (touch) drawTouch(ctx, aim.touch!, w, h, aim.auto === true);
 }
 
 /** What all players share, over the whole screen: the clock, the roster and the minimap (in the free cell when there is one). */
@@ -69,6 +71,16 @@ export function drawSharedHud(ctx: CanvasRenderingContext2D, view: MatchView, W:
     ctx.font = `bold ${13 * ui}px ${FONT}`;
     ctx.fillStyle = '#ffd23f';
     ctx.fillText(`FLAGS UNLOCK IN ${Math.ceil(FLAG_LOCK_TIME - m.time)}`, W / 2, 38 * ui + top);
+  }
+  if (m.defences.length && !m.over) {
+    const text = touch ? 'PAUSE: FLAG GUIDE' : FLAG_GUIDE_HINT;
+    const y = top + (m.time < FLAG_LOCK_TIME ? 55 : 38) * ui;
+    ctx.font = `bold ${11 * ui}px ${FONT}`;
+    ctx.lineWidth = 3;
+    ctx.strokeStyle = '#0a0d16';
+    ctx.fillStyle = '#f2f5ff';
+    ctx.strokeText(text, W / 2, y);
+    ctx.fillText(text, W / 2, y);
   }
 
   if (layout.spare) {
@@ -480,7 +492,7 @@ function drawArrows(ctx: CanvasRenderingContext2D, view: MatchView, cam: Cam, w:
   }
 }
 
-function drawTouch(ctx: CanvasRenderingContext2D, touch: TouchControls, w: number, h: number): void {
+function drawTouch(ctx: CanvasRenderingContext2D, touch: TouchControls, w: number, h: number, auto: boolean): void {
   const draw = (s: TouchControls['move'], color: string, hint: string, hx: number) => {
     if (s) {
       ctx.strokeStyle = rgba(color, 0.5);
@@ -501,7 +513,7 @@ function drawTouch(ctx: CanvasRenderingContext2D, touch: TouchControls, w: numbe
     }
   };
   draw(touch.move, '#ffffff', 'drag here to drive', w * 0.2);
-  draw(touch.aim, '#ff7a1a', 'drag here to aim and fire', w * 0.8);
+  draw(touch.aim, '#ff7a1a', auto ? 'drag here to fire' : 'drag here to aim and fire', w * 0.8);
   const wb = touch.weaponButton(w, h);
   ctx.fillStyle = 'rgba(10,13,22,0.7)';
   ctx.strokeStyle = 'rgba(255,255,255,0.5)';

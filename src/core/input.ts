@@ -6,7 +6,7 @@ export class Input {
   mouseX = 0;
   mouseY = 0;
   mouseDown = false;
-  /** When the mouse last moved (performance.now()), so the turret follows it only while it is being used. */
+  /** Last mouse aim input (performance.now()), for switching between manual aiming devices. */
   mouseMovedAt = -1e9;
   private wheel = 0;
   /** Called for every key press, before the game sees it (menus use it). Return true to swallow the key. */
