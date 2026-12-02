@@ -1,5 +1,12 @@
 import type { Sfx } from '../core/audio';
 import type { Scheme } from '../core/controls';
+import type { AimMode } from '../core/storage';
+
+/** What one player drives with, and how their turret is aimed. */
+export interface PlayerInput {
+  controls: Scheme;
+  aim: AimMode;
+}
 import type { Settings } from '../core/storage';
 import type { MatchSetup } from '../game/match';
 
@@ -22,8 +29,12 @@ export interface AppApi {
   openSettings(): void;
   /** Closes the overlay on top (help, settings) and goes back to the screen under it. */
   closeOverlay(): void;
-  /** Starts a battle; `controls` says what each player drives with (the last ones used when not given). */
-  startMatch(setup: MatchSetup, controls?: Scheme[]): void;
+  /** Starts a battle; `inputs` says what each player drives with and how they aim (the last ones used when not given). */
+  startMatch(setup: MatchSetup, inputs?: PlayerInput[]): void;
+  /** How each player of the battle aims, in player order. */
+  aimModes(): AimMode[];
+  /** Switches how a player of the battle aims (and remembers it for the next setup). */
+  setAimMode(player: number, aim: AimMode): void;
   /** The setup of the last match played, if any. */
   lastSetup(): MatchSetup | null;
   resume(): void;

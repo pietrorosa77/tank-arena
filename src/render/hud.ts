@@ -24,7 +24,7 @@ export function drawPlayerHud(ctx: CanvasRenderingContext2D, view: MatchView, ca
   const touch = !!aim.touch?.active;
 
   if (me) {
-    drawPlayerPanel(ctx, me, 8, 8, ui);
+    drawPlayerPanel(ctx, me, 8, 8, ui, aim.auto);
     drawWeaponBar(ctx, me, w, h, ui, touch);
     drawArrows(ctx, view, cam, w, h);
   }
@@ -109,7 +109,7 @@ function panel(ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h
   ctx.stroke();
 }
 
-function drawPlayerPanel(ctx: CanvasRenderingContext2D, t: Tank, x: number, y: number, ui: number): void {
+function drawPlayerPanel(ctx: CanvasRenderingContext2D, t: Tank, x: number, y: number, ui: number, auto: boolean | undefined): void {
   const pw = 250 * ui;
   const ph = 74 * ui;
   panel(ctx, x, y, pw, ph);
@@ -152,6 +152,7 @@ function drawPlayerPanel(ctx: CanvasRenderingContext2D, t: Tank, x: number, y: n
   if (t.frozenT > 0) status.push(['FROZEN', '#a8e8ff']);
   if (t.burnT > 0) status.push(['BURNING', '#ff5a1f']);
   if (t.onMud && t.model.id !== 'phantom') status.push(['MUD', '#b38d4b']);
+  if (auto !== undefined) status.push([auto ? 'AUTO AIM' : 'MANUAL AIM', '#9fb3d8']);
   let sx = bx;
   ctx.font = `bold ${10 * ui}px ${FONT}`;
   for (const [label, color] of status) {

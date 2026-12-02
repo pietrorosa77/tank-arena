@@ -1,9 +1,9 @@
 import { AudioEngine, type Sfx } from '../core/audio';
-import { isPadScheme, keysOf, padIndex, SOLO_KEYS, type KeySet, type Scheme } from '../core/controls';
+import { isPadScheme, keysOf, padIndex, SOLO_KEYS, type KeySet } from '../core/controls';
 import { menuKey, PadInput, type PadEvent, type PadLike, type PadState } from '../core/gamepad';
 import { Haptics, type RumblePad } from '../core/haptics';
 import { Input } from '../core/input';
-import { loadSettings, saveSettings, type Settings } from '../core/storage';
+import { loadSettings, saveSettings, type AimMode, type Settings } from '../core/storage';
 import { TouchControls } from '../core/touch';
 import { WEAPON_ORDER } from '../game/data';
 import { Match, STEP, type MatchSetup } from '../game/match';
@@ -18,7 +18,7 @@ import { resultsScreen } from './results';
 import { settingsScreen } from './settings';
 import { setupScreen } from './setup';
 import { titleScreen } from './title';
-import type { AppApi, Screen } from './types';
+import type { AppApi, PlayerInput, Screen } from './types';
 
 type Mode = 'menu' | 'play' | 'paused' | 'results';
 
@@ -49,8 +49,8 @@ export class App implements AppApi {
   private padAimAt = -1e9;
   /** How far each player's pad last pushed the right stick, as a mortar range. */
   private padAimDist: number[] = [320, 320, 320, 320];
-  /** What each player drives with, in a game with several (alone, a player has everything). */
-  private controls: Scheme[] = ['wasd'];
+  /** What each player drives with (alone, a player has everything) and how they aim. */
+  private inputs: PlayerInput[] = [{ controls: 'wasd', aim: 'auto' }];
   /** When each player last turned the turret by hand (keys or a pad's stick), which keeps the aim assist off for a moment. */
   private manualAt: number[] = [];
   private isTouch: boolean;
@@ -165,9 +165,11 @@ export class App implements AppApi {
     this.audio.play('back');
   }
 
-  startMatch(setup: MatchSetup, controls?: Scheme[]): void {
+  startMatch(setup: MatchSetup, inputs?: PlayerInput[]): void {
     this.setup = setup;
-    if (controls) this.controls = controls;
+    if (inputs) this.inputs = inputs;
+    // A quick rematch from the title screen: the aim each player chose last.
+    else this.inputs = setup.players.map((_, i) => this.inputs[i] ?? { controls: this.cfg.setup.players[i]!.controls, aim: this.cfg.setup.players[i]!.aim });
     this.match = new Match(setup);
     this.view = new MatchView(this.match, this.audio);
     this.prepareView(this.view, true);
@@ -183,6 +185,18 @@ export class App implements AppApi {
     this.audio.playMusic('battle');
     this.audio.play('select');
     this.show(null);
+  }
+
+  aimModes(): AimMode[] {
+    return (this.match?.humans ?? []).map((_, i) => this.inputs[i]?.aim ?? 'auto');
+  }
+
+  setAimMode(player: number, aim: AimMode): void {
+    const input = this.inputs[player];
+    if (input) input.aim = aim;
+    this.manualAt[player] = -1e9;
+    const players = this.cfg.setup.players.map((p, i) => (i === player ? { ...p, aim } : p));
+    this.setSettings({ setup: { ...this.cfg.setup, players } });
   }
 
   resume(): void {
@@ -309,7 +323,7 @@ export class App implements AppApi {
   private playerOfPad(pad: number): Tank | null {
     const m = this.match!;
     if (m.humans.length === 1) return m.tanks[m.humans[0]!]!;
-    const i = this.controls.findIndex((s, k) => k < m.humans.length && padIndex(s) === pad);
+    const i = this.inputs.findIndex((p, k) => k < m.humans.length && padIndex(p.controls) === pad);
     return i >= 0 ? m.tanks[m.humans[i]!]! : null;
   }
 
@@ -320,7 +334,7 @@ export class App implements AppApi {
     const i = m.humans.indexOf(tank);
     if (i < 0) return -1;
     if (m.humans.length === 1) return this.pad.state?.index ?? -1;
-    return padIndex(this.controls[i] ?? 'wasd');
+    return padIndex(this.inputs[i]?.controls ?? 'wasd');
   }
   private pause(): void {
     if (this.mode !== 'play' || this.match?.over) return;
@@ -417,7 +431,8 @@ export class App implements AppApi {
     m.humans.forEach((id, i) => {
       const t = m.tanks[id]!;
       const cam = v.cams[i]!;
-      const scheme = this.controls[i] ?? 'wasd';
+      const scheme = this.inputs[i]?.controls ?? 'wasd';
+      const auto = (this.inputs[i]?.aim ?? 'auto') === 'auto';
       const keys: KeySet | null = solo ? SOLO_KEYS : keysOf(scheme);
       const pad: PadState | null = solo ? this.pad.state : isPadScheme(scheme) ? (this.pad.states.get(padIndex(scheme)) ?? null) : null;
       const c = t.control;
@@ -472,8 +487,8 @@ export class App implements AppApi {
         c.aim = Math.atan2(p.y - t.y, p.x - t.x);
         c.aimDist = Math.hypot(p.x - t.x, p.y - t.y);
         look = { x: k.mouseX - cam.rect.x - cam.rect.w / 2, y: k.mouseY - cam.rect.y - cam.rect.h / 2 };
-      } else if (turretKeys !== 0 || now - (this.manualAt[i] ?? -1e9) < MANUAL_HOLD_MS || !this.cfg.aimAssist) {
-        // Turned by hand a moment ago (or no assist): the keys turn the turret, otherwise it stays where it was pointed.
+      } else if (!auto || turretKeys !== 0 || now - (this.manualAt[i] ?? -1e9) < MANUAL_HOLD_MS) {
+        // Manual aim (or turned by hand a moment ago): the keys turn the turret, otherwise it stays where it was pointed.
         c.aim = null;
         c.turretTurn = turretKeys;
         c.aimDist = this.padAimDist[i]!;
@@ -485,7 +500,7 @@ export class App implements AppApi {
         cam.lock = a.target;
       }
       fed.looks.push(look);
-      fed.aims.push({ mouse: mouse ? { x: k.mouseX, y: k.mouseY } : null, touch: solo ? this.touch : null });
+      fed.aims.push({ mouse: mouse ? { x: k.mouseX, y: k.mouseY } : null, touch: solo ? this.touch : null, auto });
     });
     return fed;
   }

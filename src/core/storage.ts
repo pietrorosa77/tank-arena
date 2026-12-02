@@ -3,12 +3,16 @@ import { defaultScheme, SCHEMES, type Scheme } from './controls';
 
 export const MAX_PLAYERS = 4;
 
+/** How a player's turret is aimed: by itself, locking on to the nearest enemy in sight, or only by hand. */
+export type AimMode = 'auto' | 'manual';
+
 /** What one person plays with. */
 export interface PlayerPrefs {
   name: string;
   model: TankModelId;
   color: number;
   controls: Scheme;
+  aim: AimMode;
 }
 
 export interface SetupPrefs {
@@ -32,8 +36,6 @@ export interface Settings {
   night: boolean;
   /** Game pad vibration. */
   rumble: boolean;
-  /** The turret locks on to the nearest enemy in sight when nobody aims it by hand (mouse, stick or turret keys). */
-  aimAssist: boolean;
   setup: SetupPrefs;
 }
 
@@ -41,7 +43,7 @@ const KEY = 'tank-arena:settings';
 
 const MODELS_BY_PLAYER: TankModelId[] = ['bulldog', 'viper', 'scorpion', 'rhino'];
 
-export const defaultPlayer = (i: number): PlayerPrefs => ({ name: i === 0 ? 'Player' : `Player ${i + 1}`, model: MODELS_BY_PLAYER[i] ?? 'bulldog', color: i, controls: defaultScheme(i) });
+export const defaultPlayer = (i: number): PlayerPrefs => ({ name: i === 0 ? 'Player' : `Player ${i + 1}`, model: MODELS_BY_PLAYER[i] ?? 'bulldog', color: i, controls: defaultScheme(i), aim: 'auto' });
 
 export const defaultSettings = (): Settings => ({
   sound: true,
@@ -49,7 +51,6 @@ export const defaultSettings = (): Settings => ({
   shake: true,
   night: false,
   rumble: true,
-  aimAssist: true,
   setup: { humans: 1, count: 4, arena: 'random', difficulty: 1, lives: 1, players: [0, 1, 2, 3].map(defaultPlayer) },
 });
 
@@ -62,6 +63,8 @@ export function loadSettings(storage: Pick<Storage, 'getItem'> | null): Settings
     const s = JSON.parse(raw) as Partial<Settings>;
     const su = (s.setup ?? {}) as Partial<SetupPrefs> & { name?: unknown; model?: unknown; color?: unknown };
     const saved = Array.isArray(su.players) ? (su.players as Partial<PlayerPrefs>[]) : [{ name: su.name, model: su.model, color: su.color } as Partial<PlayerPrefs>];
+    // Before each player chose, one switch said whether the turrets aimed by themselves.
+    const oldAim: AimMode = (s as { aimAssist?: unknown }).aimAssist === false ? 'manual' : 'auto';
     const players = [0, 1, 2, 3].map((i) => {
       const p = saved[i] ?? {};
       const dp = defaultPlayer(i);
@@ -70,6 +73,7 @@ export function loadSettings(storage: Pick<Storage, 'getItem'> | null): Settings
         model: TANK_ORDER.includes(p.model as TankModelId) ? (p.model as TankModelId) : dp.model,
         color: inRange(p.color, 0, TEAM_COLORS.length - 1) ? p.color! : dp.color,
         controls: SCHEMES.includes(p.controls as Scheme) ? (p.controls as Scheme) : dp.controls,
+        aim: p.aim === 'auto' || p.aim === 'manual' ? p.aim : oldAim,
       };
     });
     const bool = (v: unknown, dv: boolean) => (typeof v === 'boolean' ? v : dv);
@@ -79,7 +83,6 @@ export function loadSettings(storage: Pick<Storage, 'getItem'> | null): Settings
       shake: bool(s.shake, d.shake),
       night: bool(s.night, d.night),
       rumble: bool(s.rumble, d.rumble),
-      aimAssist: bool(s.aimAssist, d.aimAssist),
       setup: {
         humans: inRange(su.humans, 1, MAX_PLAYERS) ? su.humans! : d.setup.humans,
         count: inRange(su.count, 2, 8) ? su.count! : d.setup.count,

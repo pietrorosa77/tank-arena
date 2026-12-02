@@ -8,6 +8,18 @@ export function pauseScreen(app: AppApi): Screen {
     night.textContent = nightLabel();
     app.sfx('move');
   });
+  // How each player's turret is aimed, switched here in the middle of a battle.
+  const aims = app.aimModes().map((mode, i, all) => {
+    let current = mode;
+    const label = () => `TURRET AIM${all.length > 1 ? ` P${i + 1}` : ''}: ${current === 'auto' ? 'AUTO' : 'MANUAL'}`;
+    const b = button(label(), () => {
+      current = current === 'auto' ? 'manual' : 'auto';
+      app.setAimMode(i, current);
+      b.textContent = label();
+      app.sfx('move');
+    });
+    return b;
+  });
   const el = h(
     'div',
     { class: 'screen pause' },
@@ -18,6 +30,7 @@ export function pauseScreen(app: AppApi): Screen {
       button('RESUME', () => app.resume(), 'primary'),
       button('RESTART BATTLE', () => app.restart()),
       night,
+      ...aims,
       button('HOW TO PLAY', () => app.openHelp()),
       button('SETTINGS', () => app.openSettings()),
       button('QUIT TO MENU', () => app.quitToMenu()),

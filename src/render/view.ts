@@ -24,6 +24,8 @@ export interface AimInfo {
   /** Screen position of the mouse (relative to the whole canvas) when it is being used to aim, else null. */
   mouse: { x: number; y: number } | null;
   touch: TouchControls | null;
+  /** Whether the player's turret aims by itself (shown on their panel). */
+  auto?: boolean;
 }
 
 type WorldRect = { x0: number; y0: number; x1: number; y1: number };

@@ -1,5 +1,5 @@
-import { isPadScheme, padIndex, SCHEMES, schemeLabel, type Scheme } from '../core/controls';
-import { MAX_PLAYERS, type SetupPrefs } from '../core/storage';
+import { isPadScheme, KEYSETS, padIndex, SCHEMES, schemeLabel, type Scheme } from '../core/controls';
+import { MAX_PLAYERS, type AimMode, type SetupPrefs } from '../core/storage';
 import { generateArena, resolveArena } from '../game/arena';
 import { ARENA_PRESETS, DIFFICULTY_NAMES, TANK_ORDER, TANKS, TEAM_COLORS, TEAM_NAMES, WEAPONS } from '../game/data';
 import { drawArenaMap } from '../render/arenaArt';
@@ -139,7 +139,16 @@ export function setupScreen(app: AppApi, humans?: number): Screen {
       },
       (cell) => cell.append(controlsLabel(p.controls)),
     );
-    for (const r of [model.row, color.row, controls.row]) r.addEventListener('focus', () => show(i));
+    const aim = optionRow(
+      'Turret aim',
+      () => {
+        p.aim = p.aim === 'auto' ? 'manual' : 'auto';
+        save();
+        app.sfx('move');
+      },
+      (cell) => cell.append(aimLabel(p.aim, prefs.humans === 1 ? null : p.controls)),
+    );
+    for (const r of [model.row, color.row, controls.row, aim.row]) r.addEventListener('focus', () => show(i));
     const solo = prefs.humans === 1;
     return h(
       'div',
@@ -148,7 +157,9 @@ export function setupScreen(app: AppApi, humans?: number): Screen {
       h('div', { class: 'opt-row' }, h('div', { class: 'opt-label' }, 'Name'), nameInput),
       model.row,
       color.row,
-      solo ? h('div', { class: 'hint' }, 'Keys, mouse or any game pad. The turret aims by itself unless you aim it.') : controls.row,
+      solo ? null : controls.row,
+      aim.row,
+      solo ? h('div', { class: 'hint' }, 'Keys, mouse or any game pad.') : null,
     );
   };
 
@@ -233,14 +244,6 @@ export function setupScreen(app: AppApi, humans?: number): Screen {
     },
     (cell) => cell.append(app.settings().night ? 'Night' : 'Day'),
   );
-  const assist = optionRow(
-    'Turret aim assist',
-    () => {
-      app.setSettings({ aimAssist: !app.settings().aimAssist });
-      app.sfx('move');
-    },
-    (cell) => cell.append(app.settings().aimAssist ? 'ON (locks on by itself)' : 'OFF'),
-  );
 
   const start = () => {
     save();
@@ -253,7 +256,7 @@ export function setupScreen(app: AppApi, humans?: number): Screen {
         difficulty: prefs.difficulty,
         lives: prefs.lives,
       },
-      active().map((p) => p.controls),
+      active().map((p) => ({ controls: p.controls, aim: p.aim })),
     );
   };
 
@@ -282,7 +285,6 @@ export function setupScreen(app: AppApi, humans?: number): Screen {
         diff.row,
         lives.row,
         night.row,
-        assist.row,
       ),
     ),
     h('div', { class: 'menu row' }, button('BACK', () => app.openTitle()), button('START BATTLE', start, 'primary')),
@@ -292,6 +294,19 @@ export function setupScreen(app: AppApi, humans?: number): Screen {
     back: () => app.openTitle(),
     dispose: () => cancelAnimationFrame(raf),
   };
+}
+
+/** The turret aim choice, with the keys that turn the turret by hand (`scheme` null for a player alone, who has the mouse too). */
+function aimLabel(aim: AimMode, scheme: Scheme | null): string {
+  if (aim === 'auto') return 'Auto (locks on)';
+  if (scheme === null) return 'Manual (mouse or Z / C)';
+  if (isPadScheme(scheme)) return 'Manual (right stick)';
+  const k = KEYSETS[scheme];
+  return `Manual (${keyName(k.turretL[0]!)} / ${keyName(k.turretR[0]!)})`;
+}
+
+function keyName(code: string): string {
+  return code.replace(/^Key|^Digit/, '').replace('Numpad', 'Num ').replace('Semicolon', ';').replace('Quote', "'");
 }
 
 /** A control scheme, saying whether its pad is plugged in. */

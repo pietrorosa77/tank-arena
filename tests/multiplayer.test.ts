@@ -114,6 +114,12 @@ describe('controls', () => {
     expect(s.setup.players).toHaveLength(4);
     expect(s.setup.humans).toBe(1);
     expect(s.setup.count).toBe(5);
-    expect(s.aimAssist).toBe(true);
+    expect(s.setup.players[0]!.aim).toBe('auto');
+  });
+
+  it("turns the old aim assist switch into each player's aim", () => {
+    const s = loadSettings({ getItem: () => JSON.stringify({ aimAssist: false, setup: { players: [{ aim: 'auto' }, {}] } }) });
+    // A choice already made is kept; the others follow the old switch.
+    expect(s.setup.players.map((p) => p.aim)).toEqual(['auto', 'manual', 'manual', 'manual']);
   });
 });

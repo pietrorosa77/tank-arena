@@ -25,7 +25,7 @@ It is built the same way as its sibling [Turbo Mayhem](https://github.com/pietro
 
 - **2 to 8 tanks** in the arena: you against 1 to 7 computer tanks, each with its own base and flag.
 - **Split screen for 2 to 4 people** (**MULTIPLAYER** on the title screen): human against human, with computer tanks or none at all. Each player picks a tank, a colour and their controls: one of four corners of the keyboard or a game pad. Two players split the screen in halves, three or four share a 2x2 grid (with three, the free cell holds a big minimap and the standings).
-- **Turret aim assist**: on the keyboard you only drive and fire; the turret locks on to the nearest enemy in sight by itself (brackets show the target). The mouse, a pad's right stick or the turret keys take over whenever you use them. It can be switched off.
+- **Turret aim, auto or manual**, chosen by each player (in the battle setup, or the pause menu during a battle). **Auto**: the turret locks on to the nearest enemy in sight by itself (brackets show the target), so on a keyboard you only drive and fire; the mouse, a pad's right stick or the turret keys still take over for a moment when you use them. **Manual**: the turret only moves when you aim it.
 - **Damage you can see**: scorch marks, dents and scratches, a torn-off plate, cracks glowing with embers, blackened paint and finally flames and sparks, as the armour goes.
 - **Two ways to win a duel**: destroy a tank, or steal its flag and drive it onto your own base. The last tank standing wins.
 - **Six tank models**, each with its own shape, handling, armour and special weapon: a nimble scout, a balanced battle tank, a twin-barrel heavy, a rocket carrier, a dozer-bladed rammer and a hover tank.
@@ -80,7 +80,7 @@ The last tank still in the battle wins.
 | --- | --- | --- | --- |
 | Drive | **W / S** or **↑ / ↓** forwards / backwards | **Left stick**: the tank heads where you push (or the **d-pad** like the keys) | Left thumb: the tank heads where you push |
 | Turn the hull | **A / D** or **← / →** | | |
-| Aim the turret | By itself (aim assist), or the **mouse**, or **Z / C** by hand | **Right stick** (further out lobs the mortar further); by itself when let go | Right thumb |
+| Aim the turret | **Mouse** or **Z / C** (or by itself, with **Turret aim: Auto**) | **Right stick** (further out lobs the mortar further); by itself when let go, with Auto | Right thumb |
 | Fire | **Space**, **Enter** or **left click** | **RT**, **LT** or **A** | Push the right thumb far out |
 | Previous / next weapon | **Q / E**, **, / .** or the **mouse wheel** | **LB / RB** (or **X / Y**) | **WEAPON** button |
 | Pick a weapon | **1 … 0** | | |
@@ -195,7 +195,7 @@ flowchart TB
 | `core/input.ts`, `core/touch.ts` | Keyboard and mouse; twin-stick touch controls |
 | `core/gamepad.ts`, `core/haptics.ts` | Game pads (standard layout): sticks, buttons, menu presses with key repeat, every pad at once; rumble per pad |
 | `core/controls.ts` | Who drives with what: the four key sets, the keys of a player alone, pads 1 to 4 |
-| `game/aim.ts` | The turret aim assist |
+| `game/aim.ts` | The automatic turret aim (the lock-on of **Turret aim: Auto**) |
 | `core/audio.ts` | Synthesised sound effects and the music sequencer |
 | `core/storage.ts` | Settings and the last setup, in localStorage |
 | `render/arenaArt.ts` | The arena painted once into an off-screen canvas, plus scorch marks and track prints |
@@ -242,7 +242,7 @@ sequenceDiagram
 
     B->>A: frame(now)
     A->>A: PadInput.poll: pad presses (menus, pause, weapons)
-    A->>A: feedControls: each player's keys (or pad), mouse and touch into their TankControl; aim assist
+    A->>A: feedControls: each player's keys (or pad), mouse and touch into their TankControl; the lock-on for players on Auto aim
     loop fixed steps of 1/120 s
         A->>M: step()
     end
@@ -277,6 +277,6 @@ npm run typecheck    # tsc
 npm run build        # typecheck and build to dist/
 ```
 
-The tests cover the arena generator (every layout, 2 to 8 tanks, many seeds: bases clear, apart and reachable), the rules (flag lock and guard, capture, drop and return, lives and respawns, shields, bonuses, ammunition, weapon switching), whole battles among computer tanks on every arena, the game pad (sticks and dead zone, presses and menu repeat, the pad in use), rumble, the lamps of the night, the settings, several players (no computer tanks, distinct colours, when the battle ends), the aim assist and the key sets.
+The tests cover the arena generator (every layout, 2 to 8 tanks, many seeds: bases clear, apart and reachable), the rules (flag lock and guard, capture, drop and return, lives and respawns, shields, bonuses, ammunition, weapon switching), whole battles among computer tanks on every arena, the game pad (sticks and dead zone, presses and menu repeat, the pad in use), rumble, the lamps of the night, the settings, several players (no computer tanks, distinct colours, when the battle ends), the automatic turret aim (and each player's choice of auto or manual) and the key sets.
 
 `.github/workflows/pages.yml` tests, builds and publishes the game to GitHub Pages on every push to `main`, like Turbo Mayhem.
