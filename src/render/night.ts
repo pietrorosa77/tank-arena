@@ -164,6 +164,8 @@ export class NightLayer {
     // Teleporters shine in their colours, and fuel tanks have a dull orange glow (a lit one a bright one).
     for (const p of m.pads) glow(p.x, p.y, 90, 0.6 + p.flash * 0.3, p.color, 0.35);
     for (const f of m.fuelTanks) if (f.alive) glow(f.x, f.y, 55, f.fuse >= 0 ? 0.9 : 0.4, FUEL_COLOR, 0.25);
+    // The hangars are lit, and shine green while a tank is being mended.
+    for (const h of m.hangars) if (!m.tanks[h.team]!.out) glow(h.x, h.y, 80 + 30 * h.lit, 0.5 + 0.35 * h.lit, '#5dff9a', 0.28);
     for (const t of m.tanks) {
       const b = m.baseOf(t.id);
       if (!t.out) glow(b.x, b.y, 120, 0.7, t.color, 0.3);

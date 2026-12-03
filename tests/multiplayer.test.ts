@@ -4,6 +4,7 @@ import { loadSettings } from '../src/core/storage';
 import { assistAim } from '../src/game/aim';
 import { TILE, WALL } from '../src/game/arena';
 import { BUMPER_R } from '../src/game/defences';
+import { TURRETS, type Turret } from '../src/game/hazards';
 import { Match, STEP, type MatchSetup } from '../src/game/match';
 
 const versus = (over: Partial<MatchSetup> = {}): MatchSetup => ({
@@ -52,11 +53,13 @@ describe('several players', () => {
 });
 
 describe('aim assist', () => {
-  /** Two tanks facing each other across open ground, far from any wall. */
+  /** Two tanks facing each other across open ground, far from any wall (and from any turret or laser pylon). */
   function duel(): Match {
     const m = new Match(versus({ arena: 'urban-rubble', count: 2 }));
     m.arena.grid.fill(0);
     m.bumpers.length = 0;
+    m.turrets.length = 0;
+    m.lasers.length = 0;
     const [a, b] = m.tanks as [NonNullable<(typeof m.tanks)[0]>, NonNullable<(typeof m.tanks)[0]>];
     a.x = 400;
     a.y = 400;
@@ -66,11 +69,91 @@ describe('aim assist', () => {
     return m;
   }
 
+  /** An enemy turret (an arena cannon, unless told otherwise) standing at (x, y). */
+  const turretAt = (m: Match, x: number, y: number, team = -1): Turret => {
+    const u: Turret = { id: 500 + m.turrets.length, kind: 'cannon', team, x, y, angle: 0, hp: TURRETS.cannon.hp, alive: true, cooldown: 1, target: -1, scanT: 0, flash: 0, recoil: 0 };
+    m.turrets.push(u);
+    return u;
+  };
+
   it('locks on to an enemy in sight', () => {
     const m = duel();
     const aim = assistAim(m, m.tanks[0]!);
     expect(aim.target).toBe(1);
+    expect(aim.turret).toBe(-1);
     expect(aim.angle).toBeCloseTo(0, 1);
+  });
+
+  it('locks on to an enemy turret when there is no tank to shoot at, but not to a wreck, nor to the towers of its own base', () => {
+    const m = duel();
+    const t = m.tanks[0]!;
+    m.tanks[1]!.x = 2000;
+    // A cannon of the arena, up and to the right: the turret turns to it, and the lead is nothing (it stands still).
+    const cannon = turretAt(m, 700, 700);
+    const aim = assistAim(m, t);
+    expect(aim.target).toBe(-1);
+    expect(aim.turret).toBe(cannon.id);
+    expect(aim.angle).toBeCloseTo(Math.atan2(300, 300), 5);
+    expect(aim.dist).toBeCloseTo(Math.hypot(300, 300), 5);
+    // A tower of another base too; the towers of its own never fire at it, so they are left alone.
+    cannon.alive = false;
+    expect(assistAim(m, t).turret).toBe(-1);
+    const tower = turretAt(m, 650, 400, 1);
+    expect(assistAim(m, t).turret).toBe(tower.id);
+    tower.team = t.id;
+    expect(assistAim(m, t)).toMatchObject({ target: -1, turret: -1, angle: t.angle });
+  });
+
+  it('takes a tank before a turret that is about as near, and a turret that is much nearer before a tank', () => {
+    const m = duel();
+    const t = m.tanks[0]!;
+    m.tanks[1]!.x = 1000;
+    // Tank 600 px away, turret about 450 px away off to the side: the tank is the fight.
+    const cannon = turretAt(m, 800, 600);
+    expect(assistAim(m, t)).toMatchObject({ target: 1, turret: -1 });
+    // The turret much nearer: it goes first.
+    cannon.x = 600;
+    cannon.y = 500;
+    expect(assistAim(m, t)).toMatchObject({ target: -1, turret: cannon.id });
+  });
+
+  it('does not see a turret through a wall, but the mortar lobs over; and the tesla coil leaves turrets alone', () => {
+    const m = duel();
+    const t = m.tanks[0]!;
+    m.tanks[1]!.x = 2000;
+    const cannon = turretAt(m, 800, 400);
+    const c = Math.floor(600 / TILE);
+    for (let r = 0; r < m.arena.rows; r++) m.arena.grid[r * m.arena.cols + c] = WALL;
+    expect(assistAim(m, t).turret).toBe(-1);
+    t.weapon = 'mortar';
+    expect(assistAim(m, t).turret).toBe(cannon.id);
+    // Without the wall, a coil still does not lock on to it.
+    m.arena.grid.fill(0);
+    t.weapon = 'tesla';
+    expect(assistAim(m, t).turret).toBe(-1);
+    t.weapon = 'cannon';
+    expect(assistAim(m, t).turret).toBe(cannon.id);
+  });
+
+  it('lets a player on auto aim wreck an enemy cannon just by holding fire, without ever turning the turret by hand', () => {
+    const m = duel();
+    const t = m.tanks[0]!;
+    m.tanks[1]!.x = 2000;
+    m.tanks[1]!.y = 1400;
+    // The cannon is off to the side of where the hull points: only the aim assist can bring the turret round.
+    const cannon = turretAt(m, 700, 650);
+    t.angle = -0.6;
+    t.turret = -0.6;
+    let seconds = 0;
+    while (cannon.alive && seconds < 12) {
+      const a = assistAim(m, t);
+      t.control.aim = a.angle;
+      t.control.fire = true;
+      m.step(STEP);
+      seconds += STEP;
+    }
+    expect(cannon.alive).toBe(false);
+    expect(seconds).toBeLessThan(10);
   });
 
   it('does not see through walls, and then looks where the hull goes', () => {

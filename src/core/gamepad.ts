@@ -1,9 +1,9 @@
 /**
  * Game pads, read from the browser's Gamepad API. Only pads with the standard layout (every Xbox, PlayStation and Switch pad
  * the browsers know) are used. In battle it is a twin-stick: the left stick drives (the tank heads where it points), the right
- * stick aims the turret, the right trigger (or A) fires, the left trigger burns nitro while it is held, B jumps, the bumpers (or
- * X / Y) switch weapons and START pauses. The d-pad drives like the keyboard: up and down move, left and right turn. In the menus
- * the d-pad or the left stick moves, A presses, B goes back.
+ * stick aims the turret, the right trigger (or A) fires, the left trigger burns nitro while it is held, B jumps, a click of the right
+ * stick puts up a smoke screen, the bumpers (or X / Y) switch weapons and START pauses. The d-pad drives like the keyboard: up and
+ * down move, left and right turn. In the menus the d-pad or the left stick moves, A presses, B goes back.
  */
 
 /** The parts of a browser Gamepad this needs, so that tests can make one up. */
@@ -17,7 +17,7 @@ export interface PadLike {
 }
 
 /** Button numbers of the standard layout. */
-export const BUTTON = { a: 0, b: 1, x: 2, y: 3, lb: 4, rb: 5, lt: 6, rt: 7, back: 8, start: 9, up: 12, down: 13, left: 14, right: 15 } as const;
+export const BUTTON = { a: 0, b: 1, x: 2, y: 3, lb: 4, rb: 5, lt: 6, rt: 7, back: 8, start: 9, r3: 11, up: 12, down: 13, left: 14, right: 15 } as const;
 
 /** A stick closer to the middle than this is not touched. */
 export const DEADZONE = 0.18;
@@ -30,7 +30,7 @@ const REPEAT_FIRST = 420;
 const REPEAT_NEXT = 120;
 
 /** What a pad press means: the buttons that act once, not while held. */
-export type PadPress = 'up' | 'down' | 'left' | 'right' | 'confirm' | 'back' | 'pause' | 'prevWeapon' | 'nextWeapon' | 'jump';
+export type PadPress = 'up' | 'down' | 'left' | 'right' | 'confirm' | 'back' | 'pause' | 'prevWeapon' | 'nextWeapon' | 'jump' | 'smoke';
 
 const REPEATING: ReadonlySet<PadPress> = new Set<PadPress>(['up', 'down', 'left', 'right']);
 
@@ -88,6 +88,7 @@ export function readPad(pad: PadLike): PadState | null {
   hold('nextWeapon', down(BUTTON.rb) || down(BUTTON.y));
   // B goes back in a menu and jumps in a battle.
   hold('jump', down(BUTTON.b));
+  hold('smoke', down(BUTTON.r3));
   return {
     index: pad.index,
     move: readStick(lx, ly),

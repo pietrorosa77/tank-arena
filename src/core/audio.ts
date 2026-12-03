@@ -34,10 +34,13 @@ export type Sfx =
   | 'teleport'
   | 'nitro'
   | 'overheat'
-  | 'cooled';
+  | 'cooled'
+  | 'smoke'
+  | 'repair'
+  | 'repaired';
 
 /** The shortest gap between two plays of the same sound, so a minigun does not become a wall of noise. */
-const GAP: Partial<Record<Sfx, number>> = { minigun: 0.06, flamer: 0.12, hit: 0.05, bounce: 0.05, explosion: 0.05, nitro: 0.4, land: 0.1 };
+const GAP: Partial<Record<Sfx, number>> = { minigun: 0.06, flamer: 0.12, hit: 0.05, bounce: 0.05, explosion: 0.05, nitro: 0.4, land: 0.1, repair: 0.6, repaired: 0.6 };
 
 export type MusicKind = 'menu' | 'battle' | null;
 
@@ -218,6 +221,20 @@ export class AudioEngine {
       case 'cooled':
         this.tone('triangle', 900, 1500, 0.1, 0.18 * v);
         this.tone('triangle', 1500, 1500, 0.08, 0.12 * v, 0.09);
+        break;
+      case 'smoke':
+        // A canister popping, and the hiss of the cloud coming out.
+        this.thump(170, 60, 0.12, 0.5 * v);
+        this.hiss(0.7, 4200, 0.4 * v, 600, 0.04);
+        break;
+      case 'repair':
+        // Hydraulics, and two rising beeps: the repair has begun.
+        this.hiss(0.3, 1100, 0.18 * v, 450);
+        this.tone('triangle', 330, 330, 0.08, 0.16 * v, 0.05);
+        this.tone('triangle', 495, 495, 0.1, 0.16 * v, 0.15);
+        break;
+      case 'repaired':
+        this.arp([660, 880, 1320], 0.08, 'sine', 0.22 * v);
         break;
       case 'win':
         this.arp([523, 659, 784, 1046, 784, 1046, 1318], 0.13, 'square', 0.2);

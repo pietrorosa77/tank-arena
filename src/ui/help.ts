@@ -1,9 +1,10 @@
 import { FLAG_GUIDE_KEY, KEYSETS, keyName, type KeyScheme } from '../core/controls';
 import { FLAG_LOCK_TIME, PICKUP_INFO, TANK_ORDER, TANKS, WEAPON_ORDER, WEAPONS, type PickupKind } from '../game/data';
 import { CHICKEN_BOOST_TIME, FENCE_DOWN_TIME, KEY_LOCK_TIME, KILL_SHIELD_TIME } from '../game/defences';
-import { FUEL, RECALL_COOLDOWN, RECALL_TIME } from '../game/extras';
+import { FUEL, HANGAR, RECALL_COOLDOWN, RECALL_TIME } from '../game/extras';
 import { ALERT_RANGE, LASER, TURRETS } from '../game/hazards';
-import { HEAT_COOL, HEAT_RESUME, HEAT_VENT, JUMP_COOLDOWN, JUMP_RANGE, NITRO_SPEED } from '../game/tank';
+import { SMOKE } from '../game/smoke';
+import { HEAT_COOL, HEAT_RESUME, HEAT_VENT, JUMP_COOLDOWN, JUMP_RANGE, NITRO_SPEED, SMOKE_COOLDOWN } from '../game/tank';
 import { TILE } from '../game/arena';
 import { button, h } from './dom';
 import type { AppApi, Screen } from './types';
@@ -11,7 +12,7 @@ import type { AppApi, Screen } from './types';
 /** What a base's cannon towers do, for the guide and the help. */
 function towerText(): string {
   const t = TURRETS.tower;
-  return `Three cannon towers guard every base. Each fires at enemies within ${t.range} px (${Math.round(t.range * ALERT_RANGE)} px, and faster, while the base is on alert: its fence is down or its generators are exposed), goes for the flag thief and the raider that has the key first, and can be wrecked (it is rebuilt after ${t.respawn} seconds). Your cannon reaches ${WEAPONS.cannon.range} px: a dashed ring shows how far a tower can hit, so shoot the towers from outside it before you go in. Walls hide you from them.`;
+  return `Three cannon towers guard every base. Each fires at enemies within ${t.range} px (${Math.round(t.range * ALERT_RANGE)} px, and faster, while the base is on alert: its fence is down or its generators are exposed), goes for the flag thief and the raider that has the key first, and can be wrecked (for good: a wrecked tower is never rebuilt). Your cannon reaches ${WEAPONS.cannon.range} px: a dashed ring shows how far a tower can hit, so shoot the towers from outside it before you go in. Walls hide you from them.`;
 }
 
 /** How long a full set of guns takes to cool from overheated to ready, and from nothing to jammed with the cannon fired flat out. */
@@ -59,6 +60,7 @@ export function helpScreen(app: AppApi): Screen {
         ['Right thumb', 'Aim in Manual mode; push far to fire in either mode'],
         ['WEAPON button', 'Switch to the next weapon'],
         ['JUMP button', 'Jump'],
+        ['SMOKE button', 'Put up a smoke screen'],
         ['NITRO button', 'Nitro, while you hold it'],
         ['II button', 'Pause'],
       ]
@@ -72,12 +74,13 @@ export function helpScreen(app: AppApi): Screen {
         ['1 … 0', 'Pick a weapon'],
         ['X, right click or \\', 'Jump'],
         ['L-SHIFT or /', 'Nitro, while you hold it'],
+        ['V or ]', 'Put up a smoke screen'],
         ['Esc or P', 'Pause'],
         [keyName(FLAG_GUIDE_KEY), 'Open the flag shield guide during a battle'],
         ['M', 'Sound on / off'],
       ];
   // Several people on one keyboard: each has a corner of it.
-  const row = (id: KeyScheme, name: string, drive: string, fire: string, weapons: string, turret: string): string[] => [name, drive, fire, weapons, turret, keyName(KEYSETS[id].jump[0]!), keyName(KEYSETS[id].nitro[0]!)];
+  const row = (id: KeyScheme, name: string, drive: string, fire: string, weapons: string, turret: string): string[] => [name, drive, fire, weapons, turret, keyName(KEYSETS[id].jump[0]!), keyName(KEYSETS[id].nitro[0]!), keyName(KEYSETS[id].smoke[0]!)];
   const sets: string[][] = [
     row('wasd', 'WASD', 'W A S D', 'SPACE', 'Q / E', 'Z / C'),
     row('arrows', 'Arrows', '↑ ← ↓ →', 'ENTER or R-SHIFT', ', / .', "; / '"),
@@ -91,6 +94,7 @@ export function helpScreen(app: AppApi): Screen {
     ['RT or A', 'Fire'],
     ['LT', 'Nitro, while you hold it'],
     ['B', 'Jump'],
+    ['R3 (click the right stick)', 'Put up a smoke screen'],
     ['LB / RB (or X / Y)', 'Previous / next weapon'],
     ['START', 'Pause (and resume)'],
     ['Menus', 'D-pad or left stick to move, A to choose, B to go back'],
@@ -131,7 +135,7 @@ export function helpScreen(app: AppApi): Screen {
           null,
           h('li', null, h('strong', { style: 'color:#ff4d5e' }, 'Laser pylons. '), `A beam (sometimes two) turns round and round, burns everything it sweeps for ${LASER.dps} armour a second and is stopped by walls. Cross it between sweeps, or keep a wall between you and it. It never stops, so do not fight inside its circle.`),
           h('li', null, h('strong', { style: 'color:#c46bff' }, 'Plasma launchers. '), `Lob a slow orb at the nearest tank they see (up to ${TURRETS.plasma.range} px). A ring on the ground shows where it will land: drive out of it. The blast burns, and the launcher cannot hit what is at its feet.`),
-          h('li', null, h('strong', { style: 'color:#ff9a4d' }, 'Cannons. '), `Fire at the nearest tank in sight (up to ${TURRETS.cannon.range} px), whoever it belongs to, and they turn slowly: keep moving. Your cannon outranges them, and they can be wrecked (they come back after ${TURRETS.cannon.respawn} to ${TURRETS.plasma.respawn} seconds).`),
+          h('li', null, h('strong', { style: 'color:#ff9a4d' }, 'Cannons. '), `Fire at the nearest tank in sight (up to ${TURRETS.cannon.range} px), whoever it belongs to, and they turn slowly: keep moving. Your cannon outranges them, and they can be wrecked, for good: a wrecked cannon or launcher is never rebuilt.`),
           h('li', null, 'A Shield bonus soaks up a laser, a blast or a shell like any other damage.'),
         ),
         h('h2', null, 'Seeing more of the arena'),
@@ -144,14 +148,16 @@ export function helpScreen(app: AppApi): Screen {
           h('li', null, h('strong', { style: 'color:#ff9a2b' }, 'Overheating. '), `Every shot heats the guns. The HEAT bar on your panel (and the thin bar under every tank's armour, so that you can see your enemies') fills as you fire and empties when you stop. When it is full the guns jam, and cannot fire until they have vented (about ${ventSeconds()} seconds): fire the cannon flat out and it jams in about ${cannonJamSeconds()} seconds. Fire in bursts, and take cover to cool off. A jammed enemy is an easy target.`),
           h('li', null, h('strong', { style: 'color:#58c8ff' }, 'Nitro. '), `Hold NITRO to drive ${NITRO_SPEED} times as fast while the NITRO bar lasts (it only burns while you drive, and refills when you let go). Run for it, take a flag home, or ram: a fast hit hurts more.`),
           h('li', null, h('strong', { style: 'color:#5dff9a' }, 'Jump. '), `Tap JUMP to leap about ${(JUMP_RANGE / TILE).toFixed(1)} tiles forward (backwards when you are reversing). In the air nothing can touch you: shells fly under you and beams and blasts miss, but you cannot fire. You clear walls, crates, water, mud and mines, but not an electric fence or a flag shield, and you need a free place to come down. You can jump again after ${JUMP_COOLDOWN} seconds (the JUMP bar fills).`),
+          h('li', null, h('strong', { style: 'color:#c3ccdc' }, 'Smoke screen. '), `Tap SMOKE to put up a cloud where you stand, about ${((SMOKE.r * 2) / TILE).toFixed(1)} tiles wide, that lasts ${SMOKE.life} seconds. Nobody can pick out a tank across the smoke, or in it, from afar: the computer tanks, the auto-aim, homing rockets, tesla coils and the cannons and plasma launchers of the arena all lose it (the towers of a base are not fooled). Shells that fly through the smoke still hit, and a tank within ${SMOKE.seen} px sees you anyway. Pop it between you and a chaser and slip away, or sit in it and pick your shots. The SMOKE bar fills again after ${SMOKE_COOLDOWN} seconds.`),
         ),
-        h('h2', null, 'Teleporters and recall pads'),
+        h('h2', null, 'Hangars, teleporters and recall pads'),
         h('p', { class: 'dim' }, 'On unless switched off in the battle setup (ARENA EXTRAS). Pads lie on open ground far from the bases and are named on the screen when you are near.'),
         h(
           'ul',
           null,
+          h('li', null, h('strong', { style: 'color:#5dff9a' }, 'Hangars '), `stand behind the flag of every base, inside its fence: an open bay marked with hazard stripes and a green cross. Drive in, stop and lie still: while you are slower than a crawl and have not been hit for ${HANGAR.calm} seconds, the tank is mended by a fourteenth of its armour every second (about ${Math.round(1 / HANGAR.rate)} seconds from nothing), and a fire goes out the moment you are inside. The repair arm swings over you, REPAIRING lights up on your panel, and the label under the bay says HOLD STILL until it starts. Only the owner is mended in a hangar. The computer tanks drive to theirs when they are hurt and nobody is near, and leave as soon as an enemy comes close.`),
           h('li', null, h('strong', { style: 'color:#ff5fd2' }, 'Teleporters '), 'come in pairs of one colour: drive onto one and you come out of its twin at once, still facing the same way (then drive off it before you can use a pad again). A tank can bring a flag or the key through. The computer tanks drive to one on purpose when its twin saves them a long drive, and never step on one by accident.'),
-          h('li', null, h('strong', { style: 'color:#f2f5ff' }, 'Recall pads '), `(the house) take you home: stay on one for ${RECALL_TIME} seconds, while a ring fills, and you are sent to your own base with a short shield. A tank can use a recall pad once in ${RECALL_COOLDOWN} seconds, and a tank with a flag cannot use one at all. The computer tanks use them to get away when they are badly hurt.`),
+          h('li', null, h('strong', { style: 'color:#f2f5ff' }, 'Recall pads '), `(the house) take you home: stay on one for ${RECALL_TIME} seconds, while a ring fills, and you are sent to your own base (into your hangar, to be mended) with a short shield. A tank can use a recall pad once in ${RECALL_COOLDOWN} seconds, and a tank with a flag cannot use one at all. The computer tanks use them to get away when they are badly hurt.`),
         ),
         h('h2', null, 'Fuel tanks'),
         h('p', null, `The orange drums with a flame on them. A few shots (or any blast) light one, and a moment later it explodes: up to ${FUEL.damage} damage at the centre, less farther out (a dashed ring shows the blast's ${FUEL.blast} px reach), and tanks in it catch fire. It hurts everybody in the blast, you too: shoot from a distance, ideally when an enemy is next to it. Drums standing together go off in a chain, and a wrecked one is replaced after ${FUEL.respawn} seconds. Computer tanks do shoot a drum that has an enemy beside it.`),
@@ -160,11 +166,11 @@ export function helpScreen(app: AppApi): Screen {
         h('table', { class: 'keys' }, ...keys.map(([k, d]) => h('tr', null, h('td', null, h('kbd', null, k)), h('td', null, d)))),
         h('h2', null, 'Split screen: 2 to 4 players'),
         h('p', null, 'Choose MULTIPLAYER and how many people play: the screen is shared, each picks a tank, a colour and their controls, with computer tanks or none at all. Each set of keys has its own corner of the keyboard; game pads are best for three or four.'),
-        h('table', { class: 'keys' }, h('tr', null, h('th', null, 'Keys'), h('th', null, 'Drive'), h('th', null, 'Fire'), h('th', null, 'Weapons'), h('th', null, 'Turret'), h('th', null, 'Jump'), h('th', null, 'Nitro')), ...sets.map((r) => h('tr', null, ...r.map((c, i) => h('td', null, i === 0 ? h('b', null, c) : h('kbd', null, c)))))),
+        h('table', { class: 'keys' }, h('tr', null, h('th', null, 'Keys'), h('th', null, 'Drive'), h('th', null, 'Fire'), h('th', null, 'Weapons'), h('th', null, 'Turret'), h('th', null, 'Jump'), h('th', null, 'Nitro'), h('th', null, 'Smoke')), ...sets.map((r) => h('tr', null, ...r.map((c, i) => h('td', null, i === 0 ? h('b', null, c) : h('kbd', null, c)))))),
         h('h2', null, 'Game pad'),
         h('table', { class: 'keys' }, ...pad.map(([k, d]) => h('tr', null, h('td', null, h('kbd', null, k)), h('td', null, d)))),
         h('h2', null, 'Turret aim: auto or manual'),
-        h('p', null, 'Every player chooses in battle setup or in the pause menu. AUTO: the turret tracks enemy tanks only (brackets show the target), ignoring manual aim input. MANUAL: use the mouse, the turret keys or the right stick to aim at crates and generators.'),
+        h('p', null, 'Every player chooses in battle setup or in the pause menu. AUTO: the turret locks on to the enemy tank in sight, or to an enemy turret (the towers of other bases, the cannons and plasma launchers of the arena) when there is no tank to shoot at or the turret is much nearer (brackets show the target), ignoring manual aim input. MANUAL: use the mouse, the turret keys or the right stick to aim at crates and generators.'),
         h('h2', null, 'Night mode'),
         h('p', null, 'Fight in the dark, by headlights, lamps and the glow of your base (SETTINGS, the battle setup or the pause menu). Explosions, shots, bonuses and lava light up the night.'),
       ),

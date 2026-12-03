@@ -5,8 +5,9 @@ import type { TouchControls } from '../core/touch';
 import { LIQUID, TILE } from '../game/arena';
 import { PICKUP_INFO, WEAPONS, type WeaponId } from '../game/data';
 import { FUEL, FUEL_COLOR } from '../game/extras';
-import { PLASMA_COLOR, PLASMA_SPLASH } from '../game/hazards';
+import { PLASMA_COLOR, PLASMA_SPLASH, TURRET_R } from '../game/hazards';
 import type { Match, MatchEvent, Pickup } from '../game/match';
+import { inSmoke, SMOKE } from '../game/smoke';
 import type { Tank } from '../game/tank';
 import { ArenaCanvas } from './arenaArt';
 import { healthColor, heatColor, rgba, shade } from './color';
@@ -15,8 +16,9 @@ import { drawPlayerHud, drawSharedHud } from './hud';
 import { splitLayout, viewScale, type Rect } from './layout';
 import { NightLayer } from './night';
 import { drawDefenceLabels, drawDefencesAir, drawDefencesGround, KEY_COLOR } from './defenceArt';
-import { drawExtrasGround, drawExtrasLabels } from './extrasArt';
+import { drawExtrasAir, drawExtrasGround, drawExtrasLabels } from './extrasArt';
 import { drawHazardLabels, drawHazardsAir, drawHazardsGround } from './hazardArt';
+import { drawSmoke, drawSmokeLabels } from './smokeArt';
 import { drawFlag, drawTank } from './tankArt';
 
 /** How much the camera zooms for each view range: below 1 shows more of the arena. */
@@ -56,6 +58,8 @@ export class Cam {
   readonly messages: Message[] = [];
   /** The enemy the aim assist has locked on to, or -1 (set by the app every frame). */
   lock = -1;
+  /** The enemy turret it has locked on to instead (the id of a turret), or -1. */
+  lockTurret = -1;
 
   constructor(
     /** The player's tank, or -1 for the attract mode. */
@@ -151,6 +155,8 @@ export class MatchView {
         if (f < 0.45) this.fx.smoke(t.x + (Math.random() - 0.5) * 10, t.y + (Math.random() - 0.5) * 10, 6, f < 0.2 ? '#222' : '#666');
         if (f < 0.25 && Math.random() < 0.3) this.fx.sparks(t.x + (Math.random() - 0.5) * t.radius, t.y + (Math.random() - 0.5) * t.radius, '#ffcf6b', 2, 120);
         if (t.burnT > 0) this.fx.fire(t.x + (Math.random() - 0.5) * t.radius, t.y + (Math.random() - 0.5) * t.radius, 0, -30);
+        // Being mended: green sparks rise from the tank.
+        if (t.repairing) this.fx.fire(t.x + (Math.random() - 0.5) * t.radius * 1.4, t.y + (Math.random() - 0.5) * t.radius * 1.4, (Math.random() - 0.5) * 30, -55, '#7dffb0');
         if (t.frozenT > 0) this.fx.trail(t.x + (Math.random() - 0.5) * 20, t.y + (Math.random() - 0.5) * 20, '#bfefff');
         // Hot guns steam from the muzzle, and spit sparks once they are overheated.
         if (t.heat > 0.7) {
@@ -312,7 +318,7 @@ export class MatchView {
           const color = e.team >= 0 ? m.tanks[e.team]!.color : e.kind === 'plasma' ? PLASMA_COLOR : '#ffb27a';
           this.fx.muzzle(e.x + Math.cos(e.angle) * 26, e.y + Math.sin(e.angle) * 26, e.angle, color, 1);
           this.sound(e.kind === 'plasma' && e.team < 0 ? 'mortar' : 'cannon', e.x, e.y);
-        } else if (e.action === 'up') this.fx.sparks(e.x, e.y, '#9fe8ff', 10, 160);
+        }
         break;
       case 'hazard':
         if (e.kind === 'laser') {
@@ -369,6 +375,25 @@ export class MatchView {
           for (let k = 0; k < 10; k++) this.fx.fire(e.x + (Math.random() - 0.5) * 30, e.y + (Math.random() - 0.5) * 30, (Math.random() - 0.5) * 200, (Math.random() - 0.5) * 200);
           this.fx.ring(e.x, e.y, FUEL.blast, FUEL_COLOR);
         } else this.fx.sparks(e.x, e.y, FUEL_COLOR, 6, 120);
+        break;
+      case 'smoke':
+        // The canister goes off: a burst of puffs flung outwards, under the cloud that builds up.
+        for (let k = 0; k < 8; k++) {
+          const a = (k / 8) * Math.PI * 2;
+          this.fx.smoke(e.x + Math.cos(a) * 14, e.y + Math.sin(a) * 14, 12, '#d4d9e3');
+        }
+        this.fx.ring(e.x, e.y, SMOKE.r * 0.9, '#dfe6f2');
+        this.sound('smoke', e.x, e.y);
+        break;
+      case 'repair':
+        if (e.action === 'start') {
+          this.fx.sparks(e.x, e.y, '#7dffb0', 8, 110);
+          this.sound('repair', e.x, e.y);
+        } else {
+          this.fx.ring(e.x, e.y, 46, '#7dffb0');
+          this.fx.text(e.x, e.y - 20, 'REPAIRED', '#7dffb0');
+          this.sound('repaired', e.x, e.y);
+        }
         break;
       case 'fence':
         if (humans.length) this.audio?.play(e.up ? 'back' : 'select');
@@ -461,9 +486,9 @@ export class MatchView {
         break;
       case 'turret':
         if (e.action === 'down') {
-          if (e.by === me) c.say(e.team >= 0 ? `You wrecked ${m.tanks[e.team]!.name}'s tower` : 'You wrecked a turret of the arena', '#ffd23f');
+          if (e.by === me) c.say(e.team >= 0 ? `You wrecked ${m.tanks[e.team]!.name}'s tower for good` : 'You wrecked a turret of the arena for good', '#ffd23f');
           else if (e.team === me) c.say('One of your towers was wrecked', '#ff6b6b');
-        } else if (e.action === 'up' && e.team === me) c.say('Your tower is back', '#5dff9a');
+        }
         break;
       case 'hazard':
         if (e.tank === me) c.say(e.kind === 'laser' ? 'Burned by a laser: get out of the beam!' : 'Plasma! Get out of the blast!', e.kind === 'laser' ? '#ff6b7b' : '#d9a0ff');
@@ -482,6 +507,9 @@ export class MatchView {
         break;
       case 'recall':
         if (e.tank === me) c.say(e.refused === 'flag' ? 'A recall pad cannot take a flag home: this one stays put' : `Recall pad recharging: ${Math.ceil(e.left)}s`, '#ffb36b');
+        break;
+      case 'repair':
+        if (e.tank === me && e.action === 'done') c.say('Fully repaired!', '#5dff9a');
         break;
       case 'generator':
         if (e.by === me) c.say(e.left ? `Generator destroyed: ${e.left} left` : 'Both generators down!', '#6fe6ff');
@@ -637,7 +665,7 @@ export class MatchView {
         ctx.fill();
         ctx.restore();
       }
-      drawTank(ctx, { model: t.model.id, radius: t.radius, color: t.frozenT > 0 ? mixIce(t.color) : t.color, angle: t.angle, turret: t.turret, treadL: t.treadL, treadR: t.treadR, recoil: t.recoil, weapon: t.weapon, flash: clamp(1 - t.hitT * 8, 0, 1), damage: 1 - t.armour / t.maxArmour, seed: t.id * 17 + 3, lift: t.lift, heat: t.heat }, t.x, t.y, this.time);
+      this.drawTankSprite(ctx, t);
     }
 
     // Flags on the ground, then those being carried.
@@ -659,10 +687,23 @@ export class MatchView {
       }
     }
 
+    drawExtrasAir(ctx, m, v, this.time);
     drawDefencesAir(ctx, m, v, this.time);
     drawHazardsAir(ctx, m, v, this.time);
     for (const p of m.projectiles) this.drawProjectile(ctx, p);
+    drawSmoke(ctx, m, v, this.time);
+    // The viewer's own tank can still be seen through its smoke (faintly), so that nobody loses themselves in it.
+    const me = cam.player >= 0 ? m.tanks[cam.player] : undefined;
+    if (me?.alive && inSmoke(m.smokes, me)) {
+      ctx.globalAlpha = 0.55;
+      this.drawTankSprite(ctx, me);
+      ctx.globalAlpha = 1;
+    }
     this.fx.drawOver(ctx);
+  }
+
+  private drawTankSprite(ctx: CanvasRenderingContext2D, t: Tank): void {
+    drawTank(ctx, { model: t.model.id, radius: t.radius, color: t.frozenT > 0 ? mixIce(t.color) : t.color, angle: t.angle, turret: t.turret, treadL: t.treadL, treadR: t.treadR, recoil: t.recoil, weapon: t.weapon, flash: clamp(1 - t.hitT * 8, 0, 1), damage: 1 - t.armour / t.maxArmour, seed: t.id * 17 + 3, lift: t.lift, heat: t.heat }, t.x, t.y, this.time);
   }
 
   /** What stays readable at night, over the dark: energy bars, names and the player's aim. */
@@ -672,17 +713,21 @@ export class MatchView {
     drawDefenceLabels(ctx, m, v, cam.player, this.time);
     drawHazardLabels(ctx, m, v, cam.player, this.time);
     drawExtrasLabels(ctx, m, v, cam.player, this.time);
-    for (const t of m.tanks) if (t.alive && inView(t, v)) this.drawTankLabel(ctx, t);
+    drawSmokeLabels(ctx, m, v, cam.player, this.time);
+    // A tank deep in smoke keeps its bars to itself (unless it is yours, or close enough to see through it).
+    const viewer = cam.player >= 0 ? m.tanks[cam.player] : undefined;
+    const veiled = (t: Tank) => t !== viewer && inSmoke(m.smokes, t) && !(viewer?.alive && Math.hypot(t.x - viewer.x, t.y - viewer.y) <= SMOKE.seen);
+    for (const t of m.tanks) if (t.alive && inView(t, v) && !veiled(t)) this.drawTankLabel(ctx, t);
 
     const me = cam.player >= 0 ? m.tanks[cam.player]! : null;
-    // The aim assist's lock: brackets turning around the target.
+    // The aim assist's lock: brackets turning around the target (an enemy tank, or a turret).
     const locked = cam.lock >= 0 ? m.tanks[cam.lock] : undefined;
-    if (me?.alive && locked?.alive) {
-      const r = locked.radius + 12;
+    const lockedTurret = cam.lockTurret >= 0 ? m.turrets.find((u) => u.id === cam.lockTurret) : undefined;
+    const bracket = (x: number, y: number, r: number) => {
       ctx.save();
-      ctx.translate(locked.x, locked.y);
+      ctx.translate(x, y);
       ctx.rotate(this.time * 1.5);
-      ctx.strokeStyle = rgba(me.color, 0.9);
+      ctx.strokeStyle = rgba(me!.color, 0.9);
       ctx.lineWidth = 2.5 / Math.max(0.6, cam.zoom);
       for (let k = 0; k < 4; k++) {
         ctx.rotate(Math.PI / 2);
@@ -691,7 +736,9 @@ export class MatchView {
         ctx.stroke();
       }
       ctx.restore();
-    }
+    };
+    if (me?.alive && locked?.alive) bracket(locked.x, locked.y, locked.radius + 12);
+    else if (me?.alive && lockedTurret?.alive) bracket(lockedTurret.x, lockedTurret.y, TURRET_R + 14);
     // The player's aim: the landing spot of the mortar.
     if (me?.alive && me.weapon === 'mortar') {
       const dist = clamp(me.control.aimDist, 90, WEAPONS.mortar.range);

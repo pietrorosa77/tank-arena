@@ -340,6 +340,7 @@ export class App implements AppApi {
       if (t && press === 'prevWeapon') t.control.weaponDelta -= 1;
       else if (t && press === 'nextWeapon') t.control.weaponDelta += 1;
       else if (t && press === 'jump') t.control.jump = true;
+      else if (t && press === 'smoke') t.control.smoke = true;
     }
   }
 
@@ -476,6 +477,7 @@ export class App implements AppApi {
         if (keys?.prev.includes(p)) c.weaponDelta -= 1;
         else if (keys?.next.includes(p)) c.weaponDelta += 1;
         else if (keys?.jump.includes(p) || (solo && p === MOUSE_JUMP)) c.jump = true;
+        else if (keys?.smoke.includes(p)) c.smoke = true;
         else if (solo) {
           const w = DIGITS.indexOf(p);
           if (w >= 0) c.selectWeapon = WEAPON_ORDER[w]!;
@@ -485,6 +487,7 @@ export class App implements AppApi {
       if (solo) {
         c.weaponDelta += this.touch.takeWeaponTaps();
         if (this.touch.takeJumpTaps() > 0) c.jump = true;
+        if (this.touch.takeSmokeTaps() > 0) c.smoke = true;
       }
 
       // Driving.
@@ -496,6 +499,7 @@ export class App implements AppApi {
       let look: { x: number; y: number } | null = null;
       let mouse = false;
       cam.lock = -1;
+      cam.lockTurret = -1;
       const aimStick = solo ? TouchControls.read(this.touch.aim) : null;
       if (aimStick && aimStick.amount > 0.6) c.fire = true;
       if (auto) {
@@ -504,6 +508,7 @@ export class App implements AppApi {
         c.aimDist = a.dist;
         c.turretTurn = 0;
         cam.lock = a.target;
+        cam.lockTurret = a.turret;
       } else {
         const turretKeys = (held(keys?.turretR) ? 1 : 0) - (held(keys?.turretL) ? 1 : 0);
         if (solo && turretKeys !== 0) this.keyTurretAt = now;

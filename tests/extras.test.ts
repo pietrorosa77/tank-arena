@@ -1,7 +1,9 @@
 import { describe, expect, it } from 'vitest';
-import { findPath, FLOOR, TILE, WALL } from '../src/game/arena';
+import { findPath, FLOOR, TILE, tileAt, tileIndexAt, WALL } from '../src/game/arena';
+import { SHIELD_R } from '../src/game/defences';
 import { ARENA_PRESETS } from '../src/game/data';
-import { extrasCount, FUEL, PAD_TRIGGER, RECALL_COOLDOWN, RECALL_TIME, type FuelTank, type Pad } from '../src/game/extras';
+import { extrasCount, FUEL, HANGAR, hangarFrame, hangarGap, inHangar, PAD_TRIGGER, RECALL_COOLDOWN, RECALL_TIME, type FuelTank, type Pad } from '../src/game/extras';
+import { TURRET_R } from '../src/game/hazards';
 import { Match, STEP, type MatchEvent, type MatchSetup, type Projectile } from '../src/game/match';
 import { SPAWN_SHIELD, type Tank } from '../src/game/tank';
 
@@ -225,9 +227,12 @@ describe('recall pads', () => {
     run(m, RECALL_TIME * 0.6, (e) => {
       if (e.type === 'teleport' && e.kind === 'home') teleports++;
     });
-    const base = m.baseOf(0);
+    const bay = m.hangarOf(0)!;
     expect(teleports).toBe(1);
-    expect(Math.hypot(t.x - base.x, t.y - base.y)).toBeLessThan(40);
+    // It lands in its hangar (the base has one), facing the way out.
+    expect(Math.hypot(t.x - bay.x, t.y - bay.y)).toBeLessThan(2);
+    expect(inHangar(bay, t)).toBe(true);
+    expect(Math.cos(t.angle - bay.angle - Math.PI)).toBeGreaterThan(0.99);
     expect(t.shield).toBeGreaterThan(SPAWN_SHIELD - 5);
     expect(t.recallCd).toBeGreaterThan(RECALL_COOLDOWN - 1);
     // Straight back to the pad: nothing happens until the wait is over.
@@ -240,6 +245,17 @@ describe('recall pads', () => {
     expect(Math.hypot(t.x - home.x, t.y - home.y)).toBeLessThan(2);
     expect(refused[0]).toMatchObject({ refused: 'wait', tank: 0 });
     run(m, RECALL_COOLDOWN);
+    expect(Math.hypot(t.x - bay.x, t.y - bay.y)).toBeLessThan(2);
+  });
+
+  it('send a tank to the front of its flag when its base has no hangar', () => {
+    const m = make({ extras: true });
+    const { home } = withPads(m);
+    m.hangars.splice(0);
+    const t = place(m.tanks[0]!, home.x, home.y);
+    park(m, t);
+    run(m, RECALL_TIME * 1.3);
+    const base = m.baseOf(0);
     expect(Math.hypot(t.x - base.x, t.y - base.y)).toBeLessThan(40);
   });
 
@@ -270,6 +286,8 @@ describe('recall pads', () => {
   it('are used by a computer tank that is badly hurt and has nobody on its tail', () => {
     const m = new Match({ seed: 31, arena: 'urban-rubble', count: 2, players: [], difficulty: 2, lives: 3, defences: false, hazards: false, extras: true, abilities: false });
     const { home } = withPads(m);
+    // With no hangar to drive to, the pad is the way home.
+    m.hangars.splice(0);
     (m as unknown as { pickupT: number }).pickupT = 1e9;
     const bot = place(m.tanks[0]!, home.x - 400, home.y, 0);
     place(m.tanks[1]!, m.arena.w - 200, 200);
@@ -406,5 +424,175 @@ describe('fuel tanks', () => {
     expect(f.alive).toBe(false);
     expect(person.armour).toBeLessThan(person.maxArmour);
     expect(bot.armour).toBe(bot.maxArmour);
+  });
+});
+
+/** Where a point of a bay's own frame (u along it, v across) lies in the world. */
+const inBay = (h: { x: number; y: number; angle: number }, u: number, v: number) => ({
+  x: h.x + u * Math.cos(h.angle) - v * Math.sin(h.angle),
+  y: h.y + u * Math.sin(h.angle) + v * Math.cos(h.angle),
+});
+
+describe('hangars', () => {
+  it('stand behind the flag of every base, on plain floor and clear of the shield, the fence and the towers, on every layout', () => {
+    for (const arena of ARENA_PRESETS.map((p) => p.id)) {
+      for (const count of [2, 4, 8]) {
+        for (const defences of [true, false]) {
+          const m = make({ arena, count, players: [], defences, hazards: true, extras: true });
+          const plain = make({ arena, count, players: [], defences, hazards: true, extras: false });
+          const where = `${arena} x${count}${defences ? '' : ' (no defences)'}`;
+          expect(m.hangars.map((h) => h.team), where).toEqual([...m.tanks.keys()]);
+          for (const h of m.hangars) {
+            const base = m.baseOf(h.team);
+            expect(Math.hypot(h.x - base.x, h.y - base.y)).toBeCloseTo(HANGAR.dist, 5);
+            // The flag is in front of the open side, clear of the bay and of its shield.
+            expect(hangarFrame(h, base).u, where).toBeCloseTo(-HANGAR.dist, 5);
+            expect(hangarGap(h, base), where).toBeGreaterThan(SHIELD_R + 6);
+            const lock = m.defences[h.team]?.lock;
+            if (lock) expect(hangarFrame(h, lock).u, where).toBeLessThanOrEqual(-HANGAR.dist + 1);
+            // Every spot of the bay is plain floor that tanks can reach.
+            for (const u of [-1, -0.5, 0, 0.5, 1]) {
+              for (const v of [-1, -0.5, 0, 0.5, 1]) {
+                const p = inBay(h, u * HANGAR.hd, v * HANGAR.hw);
+                expect(tileAt(m.arena, p.x, p.y), where).toBe(FLOOR);
+                expect(m.arena.reach[tileIndexAt(m.arena, p.x, p.y)], where).toBe(1);
+              }
+            }
+            // Inside the fence, with its far corners well clear of it.
+            const d = m.defences[h.team];
+            if (d) {
+              for (const u of [-1, 1]) {
+                for (const v of [-1, 1]) {
+                  const p = inBay(h, u * HANGAR.hd, v * HANGAR.hw);
+                  expect(Math.hypot(p.x - base.x, p.y - base.y), where).toBeLessThan(d.ringR - 10);
+                }
+              }
+              // The base keeps all the towers it would have without a hangar, off the bay.
+              const towers = m.turrets.filter((u) => u.team === h.team);
+              expect(towers, where).toHaveLength(plain.turrets.filter((u) => u.team === h.team).length);
+              for (const u of towers) expect(hangarGap(h, u), where).toBeGreaterThanOrEqual(TURRET_R + 12);
+            }
+          }
+        }
+      }
+    }
+  });
+
+  it('can be left out with the other extras', () => {
+    expect(make({ extras: false }).hangars).toHaveLength(0);
+    expect(make({ extras: false, defences: true }).hangars).toHaveLength(0);
+  });
+
+  it('mend the owner lying still in them, a little every second, and put its fire out', () => {
+    const m = make({ extras: true });
+    field(m);
+    const t = m.tanks[0]!;
+    const h = m.hangarOf(0)!;
+    place(t, h.x, h.y);
+    park(m, t);
+    t.armour = t.maxArmour * 0.5;
+    t.burnT = 3;
+    const events: MatchEvent[] = [];
+    run(m, 3, (e) => events.push(e));
+    expect(t.repairing).toBe(true);
+    expect(t.burnT).toBe(0);
+    expect(t.armour).toBeCloseTo(t.maxArmour * (0.5 + 3 * HANGAR.rate), 0);
+    expect(events.filter((e) => e.type === 'repair' && e.action === 'start')).toHaveLength(1);
+    expect(events.some((e) => e.type === 'repair' && e.action === 'done')).toBe(false);
+    // Left alone, it is whole again after about a quarter of a minute in all.
+    run(m, 0.5 / HANGAR.rate - 3 + 0.2, (e) => events.push(e));
+    expect(t.armour).toBe(t.maxArmour);
+    expect(t.repairing).toBe(false);
+    expect(events.filter((e) => e.type === 'repair' && e.action === 'done')).toHaveLength(1);
+  });
+
+  it('do not mend a tank that is moving, was hit a moment ago, is in the air, or is outside, nor anyone but the owner', () => {
+    const m = make({ extras: true });
+    field(m);
+    const t = m.tanks[0]!;
+    const h = m.hangarOf(0)!;
+    park(m, t);
+    const hurt = (x = h.x, y = h.y) => {
+      place(t, x, y);
+      t.armour = t.maxArmour * 0.5;
+      t.hitT = 99;
+    };
+
+    // Still moving: nothing while it is faster than HANGAR.still, then the repair begins.
+    hurt();
+    t.vx = 100;
+    m.step(STEP);
+    expect(t.repairing).toBe(false);
+    run(m, 0.5);
+    expect(t.repairing).toBe(true);
+
+    // Hit a moment ago: the repair waits for HANGAR.calm.
+    hurt();
+    t.hitT = 0;
+    run(m, HANGAR.calm - 0.3);
+    expect(t.repairing).toBe(false);
+    expect(t.armour).toBe(t.maxArmour * 0.5);
+    run(m, 0.6);
+    expect(t.repairing).toBe(true);
+
+    // In the air over the bay: nothing until it has landed.
+    hurt();
+    t.startJump({ x: h.x, y: h.y });
+    run(m, 0.3);
+    expect(t.repairing).toBe(false);
+    expect(t.armour).toBe(t.maxArmour * 0.5);
+
+    // Beside the bay, and in it but somebody else's.
+    place(t, ...Object.values(inBay(h, HANGAR.hd + 12, 0)) as [number, number]);
+    t.air = 0;
+    t.armour = t.maxArmour * 0.5;
+    run(m, 0.5);
+    expect(t.armour).toBe(t.maxArmour * 0.5);
+    const other = m.tanks[1]!;
+    place(other, h.x, h.y);
+    other.armour = other.maxArmour * 0.5;
+    run(m, 1);
+    expect(other.repairing).toBe(false);
+    expect(other.armour).toBe(other.maxArmour * 0.5);
+  });
+
+  it('are driven to by a computer tank that is hurt and has nobody near, which stays until it is nearly whole', () => {
+    const m = new Match({ seed: 31, arena: 'urban-rubble', count: 2, players: [], difficulty: 2, lives: 3, defences: false, hazards: false, extras: true, abilities: false });
+    field(m);
+    (m as unknown as { pickupT: number }).pickupT = 1e9;
+    const h = m.hangarOf(0)!;
+    const base = m.baseOf(0);
+    // 330 px from the flag, on the side away from the bay: it has to pass the flag to get there. The enemy is walled in.
+    const bot = place(m.tanks[0]!, base.x - Math.cos(h.angle) * 330, base.y - Math.sin(h.angle) * 330, h.angle);
+    const enemy = place(m.tanks[1]!, 20.5 * TILE, 20.5 * TILE);
+    for (let dr = -1; dr <= 1; dr++) for (let dc = -1; dc <= 1; dc++) if (dc || dr) m.arena.grid[(20 + dr) * m.arena.cols + 20 + dc] = WALL;
+    bot.armour = bot.maxArmour * 0.25;
+    let mendedAt = -1;
+    run(m, 18, (e, time) => {
+      if (e.type === 'repair' && e.action === 'start' && e.tank === 0 && mendedAt < 0) mendedAt = time;
+    });
+    expect(enemy.alive).toBe(true);
+    expect(mendedAt).toBeGreaterThan(0);
+    expect(mendedAt).toBeLessThan(6);
+    expect(bot.armour).toBeGreaterThanOrEqual(bot.maxArmour * 0.9);
+
+    // With an enemy beside it (walled in 160 px away, so that it stays there), it does not retreat to mend.
+    const busy = new Match({ seed: 31, arena: 'urban-rubble', count: 2, players: [], difficulty: 2, lives: 3, defences: false, hazards: false, extras: true, abilities: false });
+    field(busy);
+    (busy as unknown as { pickupT: number }).pickupT = 1e9;
+    const bay = busy.hangarOf(0)!;
+    const start = busy.baseOf(0);
+    const hurtBot = place(busy.tanks[0]!, start.x - Math.cos(bay.angle) * 330, start.y - Math.sin(bay.angle) * 330, bay.angle);
+    const col = Math.floor(hurtBot.x / TILE);
+    const row = Math.floor(hurtBot.y / TILE) + 3;
+    place(busy.tanks[1]!, (col + 0.5) * TILE, (row + 0.5) * TILE);
+    for (let dr = -1; dr <= 1; dr++) for (let dc = -1; dc <= 1; dc++) if (dc || dr) busy.arena.grid[(row + dr) * busy.arena.cols + col + dc] = WALL;
+    hurtBot.armour = hurtBot.maxArmour * 0.25;
+    let repaired = false;
+    run(busy, 8, (e) => {
+      if (e.type === 'repair' && e.tank === 0) repaired = true;
+    });
+    expect(repaired).toBe(false);
+    expect(hurtBot.armour).toBe(hurtBot.maxArmour * 0.25);
   });
 });

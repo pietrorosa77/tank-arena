@@ -4,7 +4,8 @@ import { STICK_RADIUS, TouchControls } from '../core/touch';
 import { FLAG_LOCK_TIME, WEAPON_ORDER, WEAPONS } from '../game/data';
 import { FUEL_COLOR } from '../game/extras';
 import type { Match } from '../game/match';
-import { JUMP_COOLDOWN, type Tank } from '../game/tank';
+import { smokeRadius, smokeThin } from '../game/smoke';
+import { JUMP_COOLDOWN, SMOKE_COOLDOWN, type Tank } from '../game/tank';
 import { drawArenaMap } from './arenaArt';
 import { healthColor, heatColor, rgba } from './color';
 import { drawKeyIcon, KEY_COLOR } from './defenceArt';
@@ -210,15 +211,17 @@ function drawPlayerPanel(ctx: CanvasRenderingContext2D, t: Tank, x: number, y: n
   ctx.fillStyle = '#081008';
   ctx.fillText(`ARMOUR ${Math.ceil(Math.max(0, t.armour))} / ${t.maxArmour}`, bx + 6, by + bh - 3 * ui);
 
-  // The gauges of the abilities: how hot the guns are, the nitro fuel, and whether the jump is ready.
+  // The gauges of the abilities: how hot the guns are, the nitro fuel, and whether the jump and the smoke screen are ready.
   let rowEnd = by + bh;
   if (abilities) {
     const gy = by + bh + 5 * ui;
     const gh = 10 * ui;
-    drawGauge(ctx, bx, gy, 112 * ui, gh, t.heat, t.overheated ? '#ff4030' : heatColor(t.heat), t.overheated ? 'OVERHEATED' : 'HEAT', ui, t.overheated && Math.floor(performance.now() / 160) % 2 === 0);
-    drawGauge(ctx, bx + 118 * ui, gy, 70 * ui, gh, t.nitro, t.nitroLocked ? '#4d7388' : '#58c8ff', 'NITRO', ui, false);
+    drawGauge(ctx, bx, gy, 84 * ui, gh, t.heat, t.overheated ? '#ff4030' : heatColor(t.heat), t.overheated ? 'OVERHEATED' : 'HEAT', ui, t.overheated && Math.floor(performance.now() / 160) % 2 === 0);
+    drawGauge(ctx, bx + 88 * ui, gy, 54 * ui, gh, t.nitro, t.nitroLocked ? '#4d7388' : '#58c8ff', 'NITRO', ui, false);
     const ready = t.jumpCd <= 0;
-    drawGauge(ctx, bx + 194 * ui, gy, 32 * ui, gh, ready ? 1 : 1 - t.jumpCd / JUMP_COOLDOWN, ready ? '#5dff9a' : '#5b6a78', 'JUMP', ui, false);
+    drawGauge(ctx, bx + 146 * ui, gy, 36 * ui, gh, ready ? 1 : 1 - t.jumpCd / JUMP_COOLDOWN, ready ? '#5dff9a' : '#5b6a78', 'JUMP', ui, false);
+    const puffed = t.smokeCd <= 0;
+    drawGauge(ctx, bx + 186 * ui, gy, 40 * ui, gh, puffed ? 1 : 1 - t.smokeCd / SMOKE_COOLDOWN, puffed ? '#c3ccdc' : '#5b6a78', 'SMOKE', ui, false);
     rowEnd = gy + gh;
   }
 
@@ -226,6 +229,7 @@ function drawPlayerPanel(ctx: CanvasRenderingContext2D, t: Tank, x: number, y: n
   const status: [string, string][] = [];
   if (hasKey) status.push(['RAID KEY', KEY_COLOR]);
   if (t.carrying >= 0) status.push(['FLAG', '#ffd23f']);
+  if (t.repairing) status.push(['REPAIRING', '#5dff9a']);
   if (t.shieldT > 0) status.push([`SHIELD ${Math.ceil(t.shieldT)}`, '#37d4ff']);
   if (t.boostT > 0) status.push([`TURBO ${Math.ceil(t.boostT)}`, '#ff7a1a']);
   if (t.reflectT > 0) status.push([`REFLECT ${Math.ceil(t.reflectT)}`, '#e0a8ff']);
@@ -467,6 +471,19 @@ function drawMinimap(ctx: CanvasRenderingContext2D, view: MatchView, x: number, 
   }
   ctx.fillStyle = FUEL_COLOR;
   for (const f of m.fuelTanks) if (f.alive) ctx.fillRect(x + f.x * sx - 1.2, y + f.y * sy - 1.2, 2.4, 2.4);
+  // Hangars (a green cross in the colour of the base), and the clouds of smoke.
+  for (const h of m.hangars) {
+    if (m.tanks[h.team]!.out) continue;
+    ctx.fillStyle = '#5dff9a';
+    ctx.fillRect(x + h.x * sx - 2.5, y + h.y * sy - 0.7, 5, 1.4);
+    ctx.fillRect(x + h.x * sx - 0.7, y + h.y * sy - 2.5, 1.4, 5);
+  }
+  for (const c of m.smokes) {
+    ctx.fillStyle = `rgba(220,226,238,${0.35 * smokeThin(c)})`;
+    ctx.beginPath();
+    ctx.arc(x + c.x * sx, y + c.y * sy, Math.max(2, smokeRadius(c) * sx), 0, Math.PI * 2);
+    ctx.fill();
+  }
   const key = m.raidKey;
   ctx.fillStyle = 'rgba(160,220,255,0.6)';
   for (const b of m.bumpers) ctx.fillRect(x + b.x * sx - 1, y + b.y * sy - 1, 2, 2);
@@ -633,7 +650,7 @@ function drawTouch(ctx: CanvasRenderingContext2D, touch: TouchControls, w: numbe
   ctx.textAlign = 'center';
   ctx.fillText('WEAPON', wb.x, wb.y + 4);
   if (abilities) {
-    // A tap on JUMP, and NITRO while a finger holds it.
+    // A tap on JUMP or SMOKE, and NITRO while a finger holds it.
     const button = (b: { x: number; y: number; r: number }, label: string, lit: boolean) => {
       ctx.fillStyle = lit ? 'rgba(88,200,255,0.55)' : 'rgba(10,13,22,0.7)';
       ctx.strokeStyle = lit ? '#58c8ff' : 'rgba(255,255,255,0.5)';
@@ -648,6 +665,7 @@ function drawTouch(ctx: CanvasRenderingContext2D, touch: TouchControls, w: numbe
     };
     button(touch.jumpButton(w, h), 'JUMP', false);
     button(touch.nitroButton(w, h), 'NITRO', touch.nitroHeld);
+    button(touch.smokeButton(w, h), 'SMOKE', false);
   }
   const pb = touch.pauseButton(w);
   ctx.fillStyle = 'rgba(10,13,22,0.7)';

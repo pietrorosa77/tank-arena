@@ -25,16 +25,17 @@ export interface KeySet {
   /** Turning the turret by hand in Manual mode. */
   turretL: string[];
   turretR: string[];
-  /** A jump (a press), and nitro (held). */
+  /** A jump and a smoke screen (presses), and nitro (held). */
   jump: string[];
   nitro: string[];
+  smoke: string[];
 }
 
 export const KEYSETS: Record<KeyScheme, KeySet> = {
-  wasd: { up: ['KeyW'], down: ['KeyS'], left: ['KeyA'], right: ['KeyD'], fire: ['Space'], prev: ['KeyQ'], next: ['KeyE'], turretL: ['KeyZ'], turretR: ['KeyC'], jump: ['KeyX'], nitro: ['ShiftLeft'] },
-  arrows: { up: ['ArrowUp'], down: ['ArrowDown'], left: ['ArrowLeft'], right: ['ArrowRight'], fire: ['Enter', 'ShiftRight'], prev: ['Comma'], next: ['Period'], turretL: ['Semicolon'], turretR: ['Quote'], jump: ['Backslash'], nitro: ['Slash'] },
-  ijkl: { up: ['KeyI'], down: ['KeyK'], left: ['KeyJ'], right: ['KeyL'], fire: ['KeyH'], prev: ['KeyU'], next: ['KeyO'], turretL: ['KeyY'], turretR: ['KeyN'], jump: ['KeyG'], nitro: ['KeyB'] },
-  numpad: { up: ['Numpad8'], down: ['Numpad5'], left: ['Numpad4'], right: ['Numpad6'], fire: ['Numpad0'], prev: ['Numpad7'], next: ['Numpad9'], turretL: ['Numpad1'], turretR: ['Numpad3'], jump: ['Numpad2'], nitro: ['NumpadDecimal'] },
+  wasd: { up: ['KeyW'], down: ['KeyS'], left: ['KeyA'], right: ['KeyD'], fire: ['Space'], prev: ['KeyQ'], next: ['KeyE'], turretL: ['KeyZ'], turretR: ['KeyC'], jump: ['KeyX'], nitro: ['ShiftLeft'], smoke: ['KeyV'] },
+  arrows: { up: ['ArrowUp'], down: ['ArrowDown'], left: ['ArrowLeft'], right: ['ArrowRight'], fire: ['Enter', 'ShiftRight'], prev: ['Comma'], next: ['Period'], turretL: ['Semicolon'], turretR: ['Quote'], jump: ['Backslash'], nitro: ['Slash'], smoke: ['BracketRight'] },
+  ijkl: { up: ['KeyI'], down: ['KeyK'], left: ['KeyJ'], right: ['KeyL'], fire: ['KeyH'], prev: ['KeyU'], next: ['KeyO'], turretL: ['KeyY'], turretR: ['KeyN'], jump: ['KeyG'], nitro: ['KeyB'], smoke: ['KeyT'] },
+  numpad: { up: ['Numpad8'], down: ['Numpad5'], left: ['Numpad4'], right: ['Numpad6'], fire: ['Numpad0'], prev: ['Numpad7'], next: ['Numpad9'], turretL: ['Numpad1'], turretR: ['Numpad3'], jump: ['Numpad2'], nitro: ['NumpadDecimal'], smoke: ['NumpadEnter'] },
 };
 
 /** A player alone has the keys of the first two sets together (and the right mouse button jumps). */
@@ -50,6 +51,7 @@ export const SOLO_KEYS: KeySet = {
   turretR: ['KeyC', 'Quote'],
   jump: ['KeyX', 'Backslash'],
   nitro: ['ShiftLeft', 'Slash'],
+  smoke: ['KeyV', 'BracketRight'],
 };
 
 /** What the input reports for a press of the right mouse button, among the key presses. */
@@ -100,7 +102,7 @@ export function keysOf(s: Scheme): KeySet | null {
 export function keyName(code: string): string {
   const named: Record<string, string> = {
     ArrowUp: '↑', ArrowDown: '↓', ArrowLeft: '←', ArrowRight: '→', Space: 'SPACE', Enter: 'ENTER', ShiftRight: 'R-SHIFT', ShiftLeft: 'L-SHIFT',
-    Comma: ',', Period: '.', Semicolon: ';', Quote: `'`, Slash: '/', Backslash: '\\', NumpadDecimal: 'NUM .',
+    Comma: ',', Period: '.', Semicolon: ';', Quote: `'`, Slash: '/', Backslash: '\\', BracketRight: ']', NumpadDecimal: 'NUM .', NumpadEnter: 'NUM ENTER',
   };
   if (named[code]) return named[code]!;
   const m = /^(Key|Digit|Numpad)(.+)$/.exec(code);
@@ -120,6 +122,7 @@ export function controlsHelp(s: Scheme): [string, string][] {
       ['Aim (Manual)', 'Right stick'],
       ['Jump', 'B'],
       ['Nitro (hold)', 'LT'],
+      ['Smoke', 'R3 (click the right stick)'],
       ['Pause', 'START'],
     ];
   }
@@ -131,6 +134,7 @@ export function controlsHelp(s: Scheme): [string, string][] {
       ['Aim (Manual)', 'Mouse, or Z / C'],
       ['Jump', 'X, right click or \\'],
       ['Nitro (hold)', 'L-SHIFT or /'],
+      ['Smoke', 'V or ]'],
       ['Pause', 'ESC or P  ·  M: sound'],
     ];
   }
@@ -142,6 +146,7 @@ export function controlsHelp(s: Scheme): [string, string][] {
     ['Aim (Manual)', `${keyName(k.turretL[0]!)} / ${keyName(k.turretR[0]!)}`],
     ['Jump', both(k.jump)],
     ['Nitro (hold)', both(k.nitro)],
+    ['Smoke', both(k.smoke)],
     ['Pause', 'ESC'],
   ];
 }

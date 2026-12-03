@@ -271,7 +271,7 @@ export function setupScreen(app: AppApi, humans?: number): Screen {
       save();
       app.sfx('move');
     },
-    (cell) => cell.append(prefs.extras ? 'ON (teleporters, fuel tanks)' : 'OFF (nothing else about)'),
+    (cell) => cell.append(prefs.extras ? 'ON (hangars, teleporters, fuel tanks)' : 'OFF (nothing else about)'),
   );
   const abilities = optionRow(
     'Tank abilities',
@@ -280,7 +280,7 @@ export function setupScreen(app: AppApi, humans?: number): Screen {
       save();
       app.sfx('move');
     },
-    (cell) => cell.append(prefs.abilities ? 'ON (jump, nitro, overheating)' : 'OFF (plain tanks)'),
+    (cell) => cell.append(prefs.abilities ? 'ON (jump, nitro, smoke, overheating)' : 'OFF (plain tanks)'),
   );
   const night = optionRow(
     'Time of day',
@@ -352,7 +352,7 @@ export function setupScreen(app: AppApi, humans?: number): Screen {
 
 /** The turret aim choice, with what turns the turret by hand. */
 function aimLabel(aim: AimMode, scheme: Scheme): string {
-  if (aim === 'auto') return 'Auto (enemy tanks only)';
+  if (aim === 'auto') return 'Auto (enemy tanks and turrets)';
   if (scheme === 'keyboard') return 'Manual (mouse or Z / C)';
   const k = keysOf(scheme);
   if (!k) return 'Manual (right stick)';

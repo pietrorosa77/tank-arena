@@ -100,7 +100,7 @@ describe('cannon towers', () => {
     expect(enemy.armour).toBeLessThan(enemy.maxArmour);
   });
 
-  it('credit the owner of the base with the kill, and are wrecked and rebuilt', () => {
+  it('credit the owner of the base with the kill, and are wrecked for good', () => {
     const m = make({ hazards: false });
     field(m);
     const tower = m.turrets.find((u) => u.team === 1)!;
@@ -112,7 +112,7 @@ describe('cannon towers', () => {
     expect(enemy.alive).toBe(false);
     expect(m.tanks[1]!.stats.kills).toBe(1);
 
-    // The owner's own shells fly past the tower; an enemy's wreck it, and it comes back later.
+    // The owner's own shells fly past the tower; an enemy's wreck it, and it stays wrecked.
     const s = room(m, tower.x);
     m.projectiles.push(shell({ owner: 1, x: tower.x + s * 30, y: tower.y, vx: -s * 500, damage: 500 }));
     steps(m, 0.1);
@@ -121,9 +121,9 @@ describe('cannon towers', () => {
     steps(m, 0.1);
     expect(tower.alive).toBe(false);
     expect(m.drainEvents()).toContainEqual(expect.objectContaining({ type: 'turret', action: 'down', id: tower.id, by: 0 }));
-    steps(m, TURRETS.tower.respawn + 0.2);
-    expect(tower.alive).toBe(true);
-    expect(tower.hp).toBe(TURRETS.tower.hp);
+    steps(m, 120);
+    expect(tower.alive).toBe(false);
+    expect(tower.hp).toBe(0);
   });
 
   it('are solid: a tank is pushed out of one and a railgun beam wrecks it', () => {
@@ -152,12 +152,32 @@ describe('cannon towers', () => {
     m.tanks[1]!.out = true;
     m.step(STEP);
     expect(tower.alive).toBe(false);
-    steps(m, TURRETS.tower.respawn + 1);
+    steps(m, 60);
     expect(tower.alive).toBe(false);
   });
 });
 
 describe('arena hazards', () => {
+  it('the cannons and plasma launchers of the arena stay wrecked once they are, whoever wrecks them', () => {
+    const m = make({ towers: false });
+    field(m);
+    const turrets = m.turrets.filter((u) => u.team < 0);
+    expect(turrets.length).toBeGreaterThan(0);
+    m.lasers.splice(0);
+    m.turrets.splice(0, m.turrets.length, ...turrets);
+    m.tanks.forEach((t, i) => place(t, 100 + i * 60, 100));
+    const s = room(m, turrets[0]!.x);
+    // Just one is wrecked: a shell from a tank flies in beside it.
+    m.projectiles.push(shell({ owner: 0, x: turrets[0]!.x + s * 30, y: turrets[0]!.y, vx: -s * 500, damage: 500 }));
+    steps(m, 0.1);
+    expect(turrets[0]!.alive).toBe(false);
+    const alive = m.turrets.filter((u) => u.alive).length;
+    steps(m, 120);
+    expect(turrets[0]!.alive).toBe(false);
+    expect(turrets[0]!.hp).toBe(0);
+    expect(m.turrets.filter((u) => u.alive).length).toBe(alive);
+  });
+
   it('a laser burns a tank in its beam, but not one behind a wall, and a shield takes the burn first', () => {
     const m = make({ towers: false });
     field(m);

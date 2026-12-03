@@ -73,20 +73,24 @@ function drawTurret(ctx: CanvasRenderingContext2D, m: Match, u: Turret, time: nu
   const color = accent(u, m);
   const spec = turretSpec(u);
   if (!u.alive) {
-    // A wreck, and a ring that fills up as it is rebuilt.
-    ctx.fillStyle = 'rgba(20,16,14,0.55)';
+    // A wreck, for good: a scorch mark, the broken plate in the colour of its base, the barrel lying beside it, and scrap.
+    ctx.fillStyle = 'rgba(14,11,10,0.6)';
     ctx.beginPath();
-    ctx.arc(u.x, u.y, TURRET_R, 0, Math.PI * 2);
+    ctx.arc(u.x, u.y, TURRET_R + 3, 0, Math.PI * 2);
     ctx.fill();
+    ctx.strokeStyle = rgba(color, 0.35);
+    ctx.lineWidth = 2.5;
+    ctx.beginPath();
+    ctx.arc(u.x, u.y, TURRET_R - 2, 0.4, 2.3);
+    ctx.stroke();
     ctx.fillStyle = '#2b2927';
     for (let k = 0; k < 6; k++) ctx.fillRect(u.x - 12 + ((k * 7) % 22), u.y - 9 + ((k * 5) % 16), 6, 4);
-    if (Number.isFinite(u.respawnT)) {
-      ctx.strokeStyle = rgba(color, 0.7);
-      ctx.lineWidth = 2.5;
-      ctx.beginPath();
-      ctx.arc(u.x, u.y, TURRET_R + 4, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * (1 - u.respawnT / spec.respawn));
-      ctx.stroke();
-    }
+    ctx.save();
+    ctx.translate(u.x, u.y);
+    ctx.rotate(u.angle + 0.6);
+    ctx.fillStyle = '#1b1c21';
+    ctx.fillRect(5, -3, 15, 6);
+    ctx.restore();
     return;
   }
   ctx.fillStyle = 'rgba(0,0,0,0.3)';

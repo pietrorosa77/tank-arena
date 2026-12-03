@@ -2,6 +2,7 @@ import { clamp, pointSegmentDist2, wrapAngle, type Vec2 } from '../core/math';
 import type { Rng } from '../core/rng';
 import { blocksShot, blocksTank, TILE, tileAt, type Arena } from './arena';
 import type { Defence } from './defences';
+import { hangarGap, type Hangar } from './extras';
 import { canPlug, openSpots, spread } from './placement';
 
 /**
@@ -24,9 +25,8 @@ export interface Turret {
   /** Where the barrel points. */
   angle: number;
   hp: number;
+  /** A turret that is wrecked stays wrecked: it is never rebuilt. */
   alive: boolean;
-  /** Seconds until a destroyed turret is rebuilt. */
-  respawnT: number;
   cooldown: number;
   /** The tank it is aiming at, or -1. */
   target: number;
@@ -49,17 +49,15 @@ export interface TurretSpec {
   speed: number;
   /** How fast the barrel turns, in rad/s: slow enough to be outrun and dodged. */
   turn: number;
-  /** Seconds until a destroyed one is rebuilt. */
-  respawn: number;
 }
 
 export const TURRETS = {
   /** The cannon towers of a base. */
-  tower: { hp: 100, range: 360, minRange: 0, cooldown: 1.35, damage: 8, speed: 420, turn: 2.4, respawn: 45 },
+  tower: { hp: 100, range: 360, minRange: 0, cooldown: 1.35, damage: 8, speed: 420, turn: 2.4 },
   /** A cannon in the arena. */
-  cannon: { hp: 140, range: 400, minRange: 0, cooldown: 1.6, damage: 12, speed: 400, turn: 1.8, respawn: 45 },
+  cannon: { hp: 140, range: 400, minRange: 0, cooldown: 1.6, damage: 12, speed: 400, turn: 1.8 },
   /** A plasma launcher in the arena. */
-  plasma: { hp: 120, range: 540, minRange: 120, cooldown: 3.4, damage: 34, speed: 0, turn: 1.6, respawn: 50 },
+  plasma: { hp: 120, range: 540, minRange: 120, cooldown: 3.4, damage: 34, speed: 0, turn: 1.6 },
 } as const satisfies Record<string, TurretSpec>;
 
 /** A base whose fence is down, or whose generators are exposed, is on alert: its towers see farther and fire faster. */
@@ -127,7 +125,7 @@ export function laserThreat(l: Laser, x: number, y: number, r: number, ahead: nu
 
 function newTurret(id: number, kind: TurretKind, team: number, x: number, y: number, angle: number): Turret {
   const spec = turretSpec({ team, kind });
-  return { id, kind, team, x, y, angle, hp: spec.hp, alive: true, respawnT: 0, cooldown: 1 + (id % 5) * 0.25, target: -1, scanT: 0, flash: 0, recoil: 0 };
+  return { id, kind, team, x, y, angle, hp: spec.hp, alive: true, cooldown: 1 + (id % 5) * 0.25, target: -1, scanT: 0, flash: 0, recoil: 0 };
 }
 
 /**
@@ -175,14 +173,15 @@ export function planHazards(a: Arena, rng: Rng, ground: Uint8Array, taken: Vec2[
 /**
  * Plans the cannon towers of every base: three on the fence, two covering either side of the way in (so that anyone at the lock is
  * in their sights) and one behind, nudged round to wherever there is room. They stay apart and off the lanes from the lock to the
- * generators, so that a raider can still shoot those.
+ * generators, so that a raider can still shoot those, and clear of the base's hangar.
  */
-export function planTowers(a: Arena, defences: readonly Defence[], nextId: () => number): Turret[] {
+export function planTowers(a: Arena, defences: readonly Defence[], nextId: () => number, hangars: readonly Hangar[] = []): Turret[] {
   const out: Turret[] = [];
   const clear = (p: Vec2) => {
     const r = TURRET_R + 4;
     return [[0, 0], [r, r], [-r, r], [r, -r], [-r, -r]].every(([dx, dy]) => !blocksTank(tileAt(a, p.x + dx!, p.y + dy!)));
   };
+  const offHangar = (p: Vec2) => hangars.every((h) => hangarGap(h, p) >= TURRET_R + 12);
   // How far to nudge each tower's angle from where it would ideally stand: the two beside the way in may only move out, a little in.
   const sides = [0, 0.2, 0.4, 0.6, 0.8, -0.2, -0.4];
   const behind = [0, 0.3, -0.3, 0.6, -0.6, 0.9, -0.9, 1.2, -1.2];
@@ -197,7 +196,7 @@ export function planTowers(a: Arena, defences: readonly Defence[], nextId: () =>
           const angle = axis + turn + (turn === Math.PI ? nudge : Math.sign(turn) * nudge);
           const p = { x: d.base.x + Math.cos(angle) * (d.ringR - back), y: d.base.y + Math.sin(angle) * (d.ringR - back) };
           const lane = d.gens.some((g) => pointSegmentDist2(p.x, p.y, d.lock.x, d.lock.y, g.x, g.y) < (TURRET_R + 10) ** 2);
-          if (clear(p) && !lane && mine.every((q) => Math.hypot(q.x - p.x, q.y - p.y) > 70)) spot = p;
+          if (clear(p) && offHangar(p) && !lane && mine.every((q) => Math.hypot(q.x - p.x, q.y - p.y) > 70)) spot = p;
         }
       }
       if (spot) {

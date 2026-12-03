@@ -22,6 +22,8 @@ export interface TankControl {
   jump: boolean;
   /** Nitro is held down. */
   nitro: boolean;
+  /** A smoke screen was asked for (consumed by the match). */
+  smoke: boolean;
 }
 
 /** The shield every tank starts (and restarts) with, for a few seconds. */
@@ -50,7 +52,10 @@ export const JUMP_TIME = 0.55;
 export const JUMP_RANGE = 170;
 export const JUMP_COOLDOWN = 6;
 
-export const emptyControl = (): TankControl => ({ throttle: 0, turn: 0, aim: null, turretTurn: 0, aimDist: 300, fire: false, weaponDelta: 0, selectWeapon: null, jump: false, nitro: false });
+/** Seconds before a tank can put up another smoke screen. */
+export const SMOKE_COOLDOWN = 16;
+
+export const emptyControl = (): TankControl => ({ throttle: 0, turn: 0, aim: null, turretTurn: 0, aimDist: 300, fire: false, weaponDelta: 0, selectWeapon: null, jump: false, nitro: false, smoke: false });
 
 export interface TankStats {
   kills: number;
@@ -133,6 +138,10 @@ export class Tank {
   recallCd = 0;
   /** Just teleported: the tank has to drive off the pad it stands on before any pad takes it again. */
   padLock = false;
+  /** Seconds until the next smoke screen. */
+  smokeCd = 0;
+  /** Lying in its hangar, being mended (set by the match every step). */
+  repairing = false;
   readonly control: TankControl = emptyControl();
   readonly stats: TankStats = { kills: 0, damage: 0, flags: 0, shots: 0, pickups: 0 };
   /** Where the match placed the tank when it was eliminated (1 is the winner). */
@@ -205,6 +214,8 @@ export class Tank {
     this.jumpCd = 0;
     this.recallT = 0;
     this.padLock = false;
+    this.smokeCd = 0;
+    this.repairing = false;
   }
 
   /** Cools the guns for `dt` seconds; true on the step they are ready to fire again after an overheat. */
@@ -313,6 +324,7 @@ export class Tank {
 
     this.cooldown = Math.max(0, this.cooldown - dt);
     this.jumpCd = Math.max(0, this.jumpCd - dt);
+    this.smokeCd = Math.max(0, this.smokeCd - dt);
     this.recallCd = Math.max(0, this.recallCd - dt);
     this.recoil = Math.max(0, this.recoil - dt * 4);
     this.hitT += dt;

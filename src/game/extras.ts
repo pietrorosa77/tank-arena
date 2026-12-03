@@ -1,11 +1,13 @@
-import { clamp, type Vec2 } from '../core/math';
+import { clamp, wrapAngle, type Vec2 } from '../core/math';
 import type { Rng } from '../core/rng';
-import { FLOOR, TILE, type Arena } from './arena';
+import { FLOOR, TILE, tileAt, type Arena } from './arena';
+import type { Defence } from './defences';
 import { canPlug, openSpots, spread } from './placement';
 
 /**
  * Things lying about in the open arena: teleporter pads (a pair is two ends of one gateway, a recall pad sends whoever uses it
- * home) and fuel tanks, which blow up when they are shot and hurt whoever is near.
+ * home) and fuel tanks, which blow up when they are shot and hurt whoever is near. And the hangar of every base: an open bay behind
+ * the flag where its owner can lie still for a while and be mended.
  */
 
 /** How big a pad is on the ground, and how near its middle a tank must be for it to work. */
@@ -52,7 +54,94 @@ export interface FuelTank {
   flash: number;
 }
 
-/** The arena's pairs of teleporters, recall pads and fuel tanks: how many of each there are for its size. */
+/**
+ * The hangar of a base: an open bay behind the flag (the open side faces it), inside the fence, where the owner can lie still and
+ * be mended. Nothing about it is solid; it is a marked-out patch of floor with its gear around.
+ */
+export const HANGAR = {
+  /** From the flag to the middle of the bay, and half its length (flag to back) and half its width. */
+  dist: 78,
+  hd: 29,
+  hw: 37,
+  /** A tank counts as parked when its middle is this far inside the edges. */
+  inset: 6,
+  /** The share of its armour a tank gets back every second: a full repair takes about 14 seconds. */
+  rate: 1 / 14,
+  /** A tank is mended while it is slower than this (px/s) and has not been hit for this long (s). */
+  still: 36,
+  calm: 1.2,
+} as const;
+
+export interface Hangar {
+  /** The team that owns it: nobody else is mended in it. */
+  team: number;
+  x: number;
+  y: number;
+  /** The direction from the flag to the back of the bay, in radians. */
+  angle: number;
+  /** 0 to 1: how brightly it is lit, as it is while a tank is being mended. */
+  lit: number;
+}
+
+/** Where a point lies in the bay's own frame: `u` along it (from the open side towards the back), `v` across. */
+export function hangarFrame(h: Hangar, p: Vec2): { u: number; v: number } {
+  const dx = p.x - h.x;
+  const dy = p.y - h.y;
+  const c = Math.cos(h.angle);
+  const s = Math.sin(h.angle);
+  return { u: dx * c + dy * s, v: -dx * s + dy * c };
+}
+
+/** Whether something is parked in the bay: its middle is inside, by a margin. */
+export function inHangar(h: Hangar, p: Vec2): boolean {
+  const { u, v } = hangarFrame(h, p);
+  return Math.abs(u) <= HANGAR.hd - HANGAR.inset && Math.abs(v) <= HANGAR.hw - HANGAR.inset;
+}
+
+/** How far a point is from the bay itself (0 when it is in it). */
+export function hangarGap(h: Hangar, p: Vec2): number {
+  const { u, v } = hangarFrame(h, p);
+  return Math.hypot(Math.max(0, Math.abs(u) - HANGAR.hd), Math.max(0, Math.abs(v) - HANGAR.hw));
+}
+
+/**
+ * Plans the hangars: one behind the flag of every base (away from the lock and the way into the arena), or beside it when there is
+ * no room behind. It must stand on plain floor, wholly inside the fence. A base with no room for one goes without.
+ */
+export function planHangars(a: Arena, defences: readonly Defence[]): Hangar[] {
+  const out: Hangar[] = [];
+  const quarter = Math.PI / 2;
+  const floor = (h: Hangar) => {
+    const c = Math.cos(h.angle);
+    const s = Math.sin(h.angle);
+    // A footprint a little bigger than the bay, so that no wall stands right against it.
+    for (let i = 0; i <= 4; i++) {
+      for (let j = 0; j <= 4; j++) {
+        const u = (i / 2 - 1) * (HANGAR.hd + 8);
+        const v = (j / 2 - 1) * (HANGAR.hw + 8);
+        if (tileAt(a, h.x + u * c - v * s, h.y + u * s + v * c) !== FLOOR) return false;
+      }
+    }
+    return true;
+  };
+  a.bases.forEach((base, team) => {
+    const d = defences[team];
+    // The far corners of the bay stay clear of the fence.
+    if (d && Math.hypot(HANGAR.dist + HANGAR.hd, HANGAR.hw) > d.ringR - 14) return;
+    // The way out of the base: towards the lock, or (with no defences) the closest straight way to the middle of the arena.
+    const outward = d ? Math.atan2(d.lock.y - base.y, d.lock.x - base.x) : Math.round(Math.atan2(a.h / 2 - base.y, a.w / 2 - base.x) / quarter) * quarter;
+    for (const turn of [Math.PI, quarter, -quarter]) {
+      const angle = wrapAngle(outward + turn);
+      const h: Hangar = { team, x: base.x + Math.cos(angle) * HANGAR.dist, y: base.y + Math.sin(angle) * HANGAR.dist, angle, lit: 0 };
+      if (!floor(h)) continue;
+      out.push(h);
+      return;
+    }
+  });
+  return out;
+}
+
+/** The arena's pairs of teleporters, recall pads and fuel tanks: how many of each there are for its size (every base has a hangar). */
 export function extrasCount(a: Arena): { pairs: number; recalls: number; fuel: number } {
   const tiles = a.cols * a.rows;
   return {

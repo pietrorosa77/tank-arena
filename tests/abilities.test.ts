@@ -1,9 +1,11 @@
 import { describe, expect, it } from 'vitest';
+import { assistAim } from '../src/game/aim';
 import { FLOOR, TILE, WALL } from '../src/game/arena';
 import { WEAPON_ORDER, WEAPONS } from '../src/game/data';
-import type { Laser } from '../src/game/hazards';
+import type { Laser, Turret } from '../src/game/hazards';
 import { Match, STEP, type MatchEvent, type MatchSetup, type Projectile } from '../src/game/match';
-import { HEAT_RESUME, JUMP_COOLDOWN, JUMP_TIME, NITRO_SPEED, type Tank } from '../src/game/tank';
+import { SMOKE, smokeCover } from '../src/game/smoke';
+import { HEAT_RESUME, JUMP_COOLDOWN, JUMP_TIME, NITRO_SPEED, SMOKE_COOLDOWN, type Tank } from '../src/game/tank';
 
 /** Three people, so that nobody drives by itself, with the abilities on and nothing else about (unless a test asks). */
 const make = (over: Partial<MatchSetup> = {}): Match =>
@@ -328,13 +330,191 @@ describe('computer tanks and the abilities', () => {
     expect(bot.armour).toBeGreaterThan(bot.maxArmour - 60);
   });
 
-  it('never jump, burn nitro or overheat with the abilities off', () => {
+  it('never jump, burn nitro, put up smoke or overheat with the abilities off', () => {
     const m = new Match({ seed: 31, arena: 'urban-rubble', count: 4, players: [], difficulty: 2, lives: 2, defences: true, hazards: true, extras: true, abilities: false });
     let seen = 0;
     run(m, 40, (e) => {
-      if (e.type === 'jump' || e.type === 'overheat') seen++;
+      if (e.type === 'jump' || e.type === 'overheat' || e.type === 'smoke') seen++;
     });
     expect(seen).toBe(0);
+    expect(m.smokes).toHaveLength(0);
     expect(m.tanks.every((t) => t.heat === 0 && t.nitro === 1 && !t.nitroOn)).toBe(true);
+  });
+});
+
+describe('smoke screens', () => {
+  /** A tank that has put up a cloud at (1000, 900), full grown, with the others out of the way. */
+  function cloud(): { m: Match; t: Tank } {
+    const m = make();
+    field(m);
+    const t = place(m.tanks[0]!, 1000, 900);
+    park(m, t);
+    t.control.smoke = true;
+    run(m, 1);
+    return { m, t };
+  }
+
+  it('go up where the tank stands, once in a while, and not from the air or with the abilities off', () => {
+    const m = make();
+    field(m);
+    const t = place(m.tanks[0]!, 1000, 900);
+    park(m, t);
+    let puffs = 0;
+    const count = (e: MatchEvent) => {
+      if (e.type === 'smoke' && e.tank === 0) puffs++;
+    };
+    t.control.smoke = true;
+    run(m, 0.1, count);
+    expect(puffs).toBe(1);
+    expect(m.smokes).toHaveLength(1);
+    expect(m.smokes[0]).toMatchObject({ owner: 0 });
+    expect(m.smokes[0]!.x).toBeCloseTo(1000, 0);
+    expect(m.smokes[0]!.y).toBeCloseTo(900, 0);
+    expect(t.smokeCd).toBeGreaterThan(SMOKE_COOLDOWN - 0.2);
+    // Asked again too soon: nothing. Once the wait is over: a new one.
+    t.control.smoke = true;
+    run(m, 1, count);
+    expect(puffs).toBe(1);
+    run(m, SMOKE_COOLDOWN, count);
+    t.control.smoke = true;
+    run(m, 0.1, count);
+    expect(puffs).toBe(2);
+
+    // Not from the air.
+    const jumper = make();
+    field(jumper);
+    const j = place(jumper.tanks[0]!, 1000, 900);
+    park(jumper, j);
+    j.startJump({ x: 1100, y: 900 });
+    j.control.smoke = true;
+    jumper.step(STEP);
+    expect(jumper.smokes).toHaveLength(0);
+
+    // Not with the abilities off, and the request is not kept for later.
+    const plain = make({ abilities: false });
+    field(plain);
+    const p = place(plain.tanks[0]!, 1000, 900);
+    park(plain, p);
+    p.control.smoke = true;
+    plain.step(STEP);
+    expect(plain.smokes).toHaveLength(0);
+    expect(p.control.smoke).toBe(false);
+  });
+
+  it('billow out, then thin away and are gone after SMOKE.life seconds', () => {
+    const m = make();
+    field(m);
+    const t = place(m.tanks[0]!, 1000, 900);
+    park(m, t);
+    t.control.smoke = true;
+    run(m, 0.1);
+    const c = m.smokes[0]!;
+    const young = smokeCover(c);
+    run(m, SMOKE.grow);
+    expect(smokeCover(c)).toBeGreaterThan(young);
+    expect(smokeCover(c)).toBeCloseTo(SMOKE.r * SMOKE.core, 0);
+    run(m, SMOKE.life - SMOKE.fade - SMOKE.grow - 0.1 + 0.8);
+    expect(smokeCover(c)).toBeLessThan(SMOKE.r * SMOKE.core);
+    run(m, SMOKE.fade);
+    expect(m.smokes).toHaveLength(0);
+  });
+
+  it('hide a tank from across them or in them, but not from near, nor when the line misses the thick of them', () => {
+    const { m } = cloud();
+    // Across the cloud, from afar.
+    expect(m.concealed({ x: 700, y: 900 }, { x: 1300, y: 900 })).toBe(true);
+    // In it, seen from afar (either way round).
+    expect(m.concealed({ x: 1010, y: 900 }, { x: 1400, y: 900 })).toBe(true);
+    expect(m.concealed({ x: 1400, y: 900 }, { x: 1010, y: 900 })).toBe(true);
+    // Beside it.
+    expect(m.concealed({ x: 700, y: 1100 }, { x: 1300, y: 1100 })).toBe(false);
+    expect(m.concealed({ x: 700, y: 900 + SMOKE.r }, { x: 1300, y: 900 + SMOKE.r })).toBe(false);
+    // Close enough to see through it.
+    expect(m.concealed({ x: 1000, y: 900 }, { x: 1000 + SMOKE.seen, y: 900 })).toBe(false);
+    // And not once it has gone.
+    run(m, SMOKE.life);
+    expect(m.concealed({ x: 700, y: 900 }, { x: 1300, y: 900 })).toBe(false);
+  });
+
+  it('take away the auto-aim lock, until the enemy is close', () => {
+    const m = make();
+    field(m);
+    const a = place(m.tanks[0]!, 800, 900);
+    const b = place(m.tanks[1]!, 1200, 900);
+    place(m.tanks[2]!, 200, 200);
+    expect(assistAim(m, a).target).toBe(1);
+    m.smokes.push({ id: 7, owner: 2, x: 1000, y: 900, age: 1 });
+    expect(assistAim(m, a).target).toBe(-1);
+    place(b, 900, 900);
+    expect(assistAim(m, a).target).toBe(1);
+  });
+
+  it('make a homing rocket lose the tank it chases, and the computer tanks, the tesla coil and the arena turrets lose it too', () => {
+    const m = make();
+    field(m);
+    place(m.tanks[0]!, 800, 900);
+    const victim = place(m.tanks[1]!, 1400, 900);
+    place(m.tanks[2]!, 200, 200);
+    // A rocket that has locked on, with a cloud right in its way.
+    const rocket = shell({ weapon: 'rockets', owner: 0, x: 850, y: 900, vx: 300, vy: 0, target: 1, life: 3, damage: 20 });
+    m.projectiles.push(rocket);
+    m.step(STEP);
+    expect(rocket.target).toBe(1);
+    m.smokes.push({ id: 8, owner: 2, x: 1000, y: 900, age: 1 });
+    m.step(STEP);
+    expect(rocket.target).toBe(-1);
+
+    // An arena cannon cannot see the tank across the smoke, and a base tower (on the other side of it) can.
+    const gun = (team: number, y: number): Turret => ({ id: 900 + team + 1, kind: 'cannon', team, x: 1150, y, angle: 0, hp: 140, alive: true, cooldown: 0, target: -1, scanT: 0, flash: 0, recoil: 0 });
+    place(victim, 1150, 900);
+    const sentry = gun(-1, 700);
+    const tower = gun(2, 1100);
+    m.turrets.push(sentry, tower);
+    expect(m.turretCanHit(sentry, victim)).toBe(true);
+    expect(m.turretCanHit(tower, victim)).toBe(true);
+    m.smokes[0]!.x = 1150;
+    m.smokes[0]!.y = 800;
+    expect(m.turretCanHit(sentry, victim)).toBe(false);
+    expect(m.turretCanHit(tower, victim)).toBe(true);
+    // A base's own towers are not fooled by smoke between them and a raider either.
+    m.smokes[0]!.y = 1000;
+    expect(m.turretCanHit(tower, victim)).toBe(true);
+  });
+
+  it('are kept by the computer tanks for when they are hurt and under fire (not by rookies), and stop them shooting across one', () => {
+    const duel = (difficulty: 0 | 1 | 2) => {
+      const m = new Match({ seed: 31, arena: 'urban-rubble', count: 2, players: [], difficulty, lives: 3, defences: false, hazards: false, extras: false, abilities: true });
+      field(m);
+      const bot = place(m.tanks[0]!, 800, 900);
+      place(m.tanks[1]!, 1250, 900);
+      bot.armour = bot.maxArmour * 0.3;
+      bot.hitT = 0;
+      return { m, bot };
+    };
+    const { m, bot } = duel(2);
+    let smoked = false;
+    run(m, 3, (e) => {
+      if (e.type === 'smoke' && e.tank === 0) smoked = true;
+    });
+    expect(smoked).toBe(true);
+    expect(bot.smokeCd).toBeGreaterThan(0);
+
+    const rookie = duel(0);
+    run(rookie.m, 6);
+    expect(rookie.m.smokes).toHaveLength(0);
+
+    // Nobody shoots across a cloud: with one between two computer tanks, 600 px apart, neither fires for a while.
+    const across = (smoke: boolean) => {
+      const f = new Match({ seed: 31, arena: 'urban-rubble', count: 2, players: [], difficulty: 2, lives: 3, defences: false, hazards: false, extras: false, abilities: true });
+      field(f);
+      (f as unknown as { pickupT: number }).pickupT = 1e9;
+      place(f.tanks[0]!, 800, 900);
+      place(f.tanks[1]!, 1400, 900);
+      if (smoke) f.smokes.push({ id: 9, owner: 0, x: 1100, y: 900, age: 1 });
+      run(f, 0.8);
+      return f.tanks[0]!.stats.shots + f.tanks[1]!.stats.shots;
+    };
+    expect(across(false)).toBeGreaterThan(0);
+    expect(across(true)).toBe(0);
   });
 });

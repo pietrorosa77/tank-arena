@@ -8,7 +8,7 @@ import type { Turret } from './hazards';
 import type { Match } from './match';
 import { HEAT_RESUME, steerTo, type Tank } from './tank';
 
-type GoalKind = 'home' | 'chase' | 'return' | 'pickup' | 'recall' | 'flag' | 'task' | 'hunt' | 'defend' | 'roam';
+type GoalKind = 'home' | 'chase' | 'return' | 'pickup' | 'recall' | 'repair' | 'flag' | 'task' | 'hunt' | 'defend' | 'roam';
 
 type Objective = { kind: 'cache'; target: KeyCache } | { kind: 'generator'; target: Generator; team: number } | { kind: 'turret'; target: Turret };
 
@@ -24,6 +24,15 @@ const FUEL_SAFE = FUEL.blast + 50;
 const FUEL_RANGE = 520;
 /** A bot takes a teleporter only when it saves at least this much driving. */
 const PAD_GAIN = 450;
+/** A bot goes to its hangar when it is below this share of its armour (and nobody is near), and stays until it is above the other one. */
+const MEND_BELOW = 0.45;
+const MEND_UNTIL = 0.9;
+/** The hangar is only worth the drive from this far, and nobody may be this close to the bot, or this close to its flag. */
+const MEND_RANGE = 1100;
+const MEND_QUIET = 240;
+const MEND_GUARD = 300;
+/** A bot puts up smoke against an enemy this near that can see it. */
+const SMOKE_RANGE = 430;
 
 /** How each difficulty plays: aiming error (rad), reaction time (s), how much it leads a moving target, thinking interval (s). */
 const SKILL = [
@@ -71,6 +80,10 @@ export class TankAI {
   /** The teleporter it is driving to, as a shortcut to where it is going, and until when it does not try again after finding no way to one. */
   private via: Pad | null = null;
   private viaBanUntil = 0;
+  /** On its way to the hangar, or mending in it: it carries on until the tank is nearly whole. */
+  private mending = false;
+  /** Seconds to the next look at whether to put up smoke. */
+  private smokeT = 0;
 
   constructor(tankId: number, seed: number) {
     this.tankId = tankId;
@@ -124,6 +137,7 @@ export class TankAI {
     if (m.abilities) {
       this.useNitro(t, flee !== null, target);
       this.useJump(m, t, flee, dt);
+      this.useSmoke(m, t, dt);
     }
     // A fuel tank beside an enemy, and well away from us: a shot sets it off.
     this.aimAndFire(m, t, target, flee === null ? this.fuelShot(m, t, dt) : null);
@@ -206,7 +220,18 @@ export class TankAI {
     const handy = m.pickups.find((p) => near(p) < 150 && this.wants(t, p.kind, p.weapon));
     if (handy) return set('pickup', handy);
 
-    // 4. Badly hurt: a repair kit, or (when nobody is on our tail, as the pad takes a moment) a recall pad that sends us home.
+    // 4. Hurt: lie in the hangar until the tank is nearly whole, when nobody is near (neither us nor our flag) and it is not too far.
+    // Badly hurt and no hangar to go to: a repair kit, or (when nobody is on our tail, as the pad takes a moment) a recall pad that sends us home.
+    const bay = m.hangarOf(t.id);
+    const wasMending = this.mending;
+    this.mending = false;
+    if (bay && t.armour < t.maxArmour * (wasMending ? MEND_UNTIL : MEND_BELOW) && (wasMending || near(bay) < MEND_RANGE)) {
+      const crowded = enemies.some((o) => near(o) < MEND_QUIET || Math.hypot(o.x - home.x, o.y - home.y) < MEND_GUARD);
+      if (!crowded) {
+        this.mending = true;
+        return set('repair', bay);
+      }
+    }
     if (t.armour < t.maxArmour * 0.4) {
       const kit = nearest(m.pickups.filter((p) => p.kind === 'repair' || p.kind === 'shield'), t, 800);
       const pad = t.armour < t.maxArmour * 0.35 && t.recallCd <= 0 ? nearest(m.pads.filter((p) => p.kind === 'home'), t, 750) : null;
@@ -268,14 +293,14 @@ export class TankAI {
     return true;
   }
 
-  /** The enemy to shoot at: the one we are after, or the nearest we can see. */
+  /** The enemy to shoot at: the one we are after, or the nearest we can see (not across smoke). */
   private pickTarget(m: Match, t: Tank): Tank | null {
     let best: Tank | null = null;
     let bestScore = Infinity;
     for (const o of m.tanks) {
       if (!o.alive || o.id === t.id) continue;
       const d = Math.hypot(o.x - t.x, o.y - t.y);
-      if (d > 760) continue;
+      if (d > 760 || m.concealed(o, t)) continue;
       const los = lineOfSight(m.arena, t.x, t.y, o.x, o.y);
       const lob = !los && t.ammo.mortar > 0 && d < WEAPONS.mortar.range;
       if (!los && !lob) continue;
@@ -520,7 +545,7 @@ export class TankAI {
       fleeing ||
       t.carrying >= 0 ||
       this.goalKind === 'chase' ||
-      (t.armour < t.maxArmour * 0.4 && (this.goalKind === 'pickup' || this.goalKind === 'recall')) ||
+      (t.armour < t.maxArmour * 0.4 && (this.goalKind === 'pickup' || this.goalKind === 'recall' || this.goalKind === 'repair')) ||
       (!target && far && t.nitro > 0.7);
   }
 
@@ -545,6 +570,24 @@ export class TankAI {
       this.dodgeT = 0.2;
       if (this.shellComing(m, t) && this.rng.chance(0.75)) c.jump = true;
     }
+  }
+
+  /**
+   * A smoke screen to break contact: when hurt and under fire, or running a flag home with the enemy close behind (and not when the
+   * enemy cannot see it anyway). Rookies do not bother.
+   */
+  private useSmoke(m: Match, t: Tank, dt: number): void {
+    this.smokeT -= dt;
+    if (t.difficulty < 1 || t.smokeCd > 0 || t.air > 0 || this.smokeT > 0) return;
+    this.smokeT = 0.25;
+    const hunters = m.tanks.filter((o) => {
+      if (!o.alive || o.id === t.id || o.air > 0) return false;
+      return Math.hypot(o.x - t.x, o.y - t.y) < SMOKE_RANGE && lineOfSight(m.arena, o.x, o.y, t.x, t.y) && !m.concealed(o, t);
+    });
+    if (!hunters.length) return;
+    const hurt = t.armour < t.maxArmour * 0.5 && t.hitT < 2;
+    const running = t.carrying >= 0 && hunters.some((o) => Math.hypot(o.x - t.x, o.y - t.y) < 340);
+    if ((hurt || running) && this.rng.chance(0.6)) t.control.smoke = true;
   }
 
   /** Whether a heavy shell is on course to hit this tank within the next moments. */

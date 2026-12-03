@@ -28,13 +28,16 @@ describe('game pad', () => {
     expect(readPad(pad({ mapping: '' }))).toBeNull();
   });
 
-  it('burns nitro with the left trigger (which no longer fires) and jumps with B, as a press', () => {
+  it('burns nitro with the left trigger (which no longer fires), jumps with B and puts up smoke with a click of the right stick, as presses', () => {
     expect(readPad(pad({ down: [BUTTON.lt] }))).toMatchObject({ nitro: true, fire: false });
     expect(readPad(pad())!.nitro).toBe(false);
     const input = new PadInput(() => [pad({ down: [BUTTON.b] })]);
     // B jumps in battle and goes back in a menu: the same press, read by whichever is on screen.
     expect(input.poll(0).map((e) => e.press).sort()).toEqual(['back', 'jump']);
     expect(input.poll(50)).toEqual([]);
+    const smoke = new PadInput(() => [pad({ down: [BUTTON.r3] })]);
+    expect(smoke.poll(0)).toEqual([{ press: 'smoke', pad: 0 }]);
+    expect(smoke.poll(50)).toEqual([]);
   });
 
   it('turns button downs into presses once, and repeats a held menu direction', () => {

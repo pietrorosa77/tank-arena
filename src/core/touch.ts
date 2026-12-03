@@ -1,7 +1,7 @@
 /**
  * Twin-stick touch controls: the left half of the screen drives (the tank heads where the thumb points), the right half aims
- * the turret and fires while the thumb is pushed out. A tap on the weapon button cycles weapons, a tap on JUMP jumps, and
- * NITRO burns nitro while it is held.
+ * the turret and fires while the thumb is pushed out. A tap on the weapon button cycles weapons, a tap on JUMP jumps, a tap on SMOKE
+ * puts up a smoke screen, and NITRO burns nitro while it is held.
  */
 export interface Stick {
   id: number;
@@ -28,6 +28,7 @@ export class TouchControls {
   private weaponTaps = 0;
   private pauseTaps = 0;
   private jumpTaps = 0;
+  private smokeTaps = 0;
   /** The finger holding the nitro button, or -1. */
   private nitroId = -1;
   enabled = false;
@@ -54,6 +55,11 @@ export class TouchControls {
     return { x: w - 116, y: h * 0.52, r: 28 };
   }
 
+  /** The smoke button, above the nitro button and beside the jump button. */
+  smokeButton(w: number, h: number): TouchButton {
+    return { x: w - 116, y: h * 0.52 - 70, r: 28 };
+  }
+
   pauseButton(w: number): TouchButton {
     return { x: w / 2, y: 30, r: 22 };
   }
@@ -78,6 +84,10 @@ export class TouchControls {
       }
       if (on(this.jumpButton(rect.width, rect.height))) {
         this.jumpTaps++;
+        continue;
+      }
+      if (on(this.smokeButton(rect.width, rect.height))) {
+        this.smokeTaps++;
         continue;
       }
       if (on(this.nitroButton(rect.width, rect.height))) {
@@ -151,12 +161,19 @@ export class TouchControls {
     return n;
   }
 
+  takeSmokeTaps(): number {
+    const n = this.smokeTaps;
+    this.smokeTaps = 0;
+    return n;
+  }
+
   reset(): void {
     this.move = null;
     this.aim = null;
     this.weaponTaps = 0;
     this.pauseTaps = 0;
     this.jumpTaps = 0;
+    this.smokeTaps = 0;
     this.nitroId = -1;
   }
 }

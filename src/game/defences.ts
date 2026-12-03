@@ -1,7 +1,7 @@
 import { clamp, type Vec2 } from '../core/math';
 import type { Rng } from '../core/rng';
 import { blocksTank, connectRaidApproaches, CRATE, CRATE_HP, FLOOR, TILE, tileCentre, WALL, type Arena } from './arena';
-import { planExtras } from './extras';
+import { planExtras, planHangars } from './extras';
 import { canPlug, DIRECTIONS, openSpots, pick } from './placement';
 import { planHazards, planTowers } from './hazards';
 
@@ -173,7 +173,9 @@ export function planDefences(a: Arena, rng: Rng, enabled: boolean, hazards = tru
     reserved.add(Math.floor(c.approach.y / TILE) * a.cols + Math.floor(c.approach.x / TILE));
   }
   const arena = hazards ? planHazards(a, rng, raidGround, taken, defences.map((d) => d.lock), reserved, nextId) : { lasers: [], turrets: [] };
-  const turrets = [...arena.turrets, ...(towers ? planTowers(a, defences, nextId) : [])];
+  // The hangars go behind the flags before the towers are set, as the towers keep clear of them.
+  const hangars = extras ? planHangars(a, defences) : [];
+  const turrets = [...arena.turrets, ...(towers ? planTowers(a, defences, nextId, hangars) : [])];
 
   const neutral = openSpots(a, raidGround, false);
   const roomy = openSpots(a, raidGround, true);
@@ -193,7 +195,7 @@ export function planDefences(a: Arena, rng: Rng, enabled: boolean, hazards = tru
 
   // Teleporters, recall pads and fuel tanks come last, so that the layout of everything else stays as it was.
   const more = extras ? planExtras(a, rng, raidGround, taken, [...a.bases, ...defences.map((d) => d.lock)], reserved, nextId) : { pads: [], fuelTanks: [] };
-  return { defences, bumpers, chickens, keyCaches, raidGround, lasers: arena.lasers, turrets, pads: more.pads, fuelTanks: more.fuelTanks };
+  return { defences, bumpers, chickens, keyCaches, raidGround, lasers: arena.lasers, turrets, pads: more.pads, fuelTanks: more.fuelTanks, hangars };
 }
 
 /** Moves a chicken: it pecks about, and runs from tanks that come close. It never enters a fence or a wall. */

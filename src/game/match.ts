@@ -21,9 +21,10 @@ import {
 } from './arena';
 import { AI_NAMES, FLAG_LOCK_TIME, TANK_ORDER, TEAM_COLORS, THEMES, WEAPON_ORDER, WEAPONS, type Difficulty, type PickupKind, type TankModelId, type WeaponId } from './data';
 import { CHICKEN_BOOST_TIME, CHICKEN_R, FENCE_DOWN_TIME, GEN_HP, GEN_R, KEY_LOCK_TIME, KEY_R, KILL_SHIELD_TIME, LOCK_R, moveChicken, planDefences, SHIELD_R, type Bumper, type Chicken, type Defence, type KeyCache, type RaidKey } from './defences';
-import { FUEL, FUEL_COLOR, PAD_TRIGGER, RECALL_COOLDOWN, RECALL_TIME, type FuelTank, type Pad, type PadKind } from './extras';
+import { FUEL, FUEL_COLOR, HANGAR, inHangar, PAD_TRIGGER, RECALL_COOLDOWN, RECALL_TIME, type FuelTank, type Hangar, type Pad, type PadKind } from './extras';
 import { ALERT_RANGE, ALERT_RATE, beamLength, LASER, laserArm, laserThreat, PLASMA_COLOR, PLASMA_SPLASH, TURRET_R, turretSpec, type Laser, type Turret, type TurretKind } from './hazards';
-import { JUMP_RANGE, SPAWN_SHIELD, Tank, type TankSpec } from './tank';
+import { SMOKE, smokeCover, type SmokeCloud } from './smoke';
+import { JUMP_RANGE, SMOKE_COOLDOWN, SPAWN_SHIELD, Tank, type TankSpec } from './tank';
 
 export const STEP = 1 / 120;
 
@@ -51,9 +52,9 @@ export interface MatchSetup {
   hazards?: boolean;
   /** The cannon towers of the bases (on with the defences unless false). */
   towers?: boolean;
-  /** Teleporters, recall pads and fuel tanks out in the arena (on unless false). */
+  /** Teleporters, recall pads, fuel tanks and the hangars of the bases (on unless false). */
   extras?: boolean;
-  /** Jump, nitro and the overheating of the guns (on unless false). */
+  /** Jump, nitro, smoke screens and the overheating of the guns (on unless false). */
   abilities?: boolean;
 }
 
@@ -139,7 +140,6 @@ export type MatchEvent =
   | { type: 'chicken'; tank: number; x: number; y: number }
   | { type: 'turret'; action: 'shot'; id: number; kind: TurretKind; team: number; x: number; y: number; angle: number }
   | { type: 'turret'; action: 'down'; id: number; team: number; x: number; y: number; by: number }
-  | { type: 'turret'; action: 'up'; id: number; team: number; x: number; y: number }
   /** A tank is being burned by a laser, or scorched by a plasma blast (at most a few times a second). */
   | { type: 'hazard'; kind: 'laser' | 'plasma'; tank: number; x: number; y: number }
   | { type: 'generator'; team: number; by: number; x: number; y: number; left: number }
@@ -157,7 +157,11 @@ export type MatchEvent =
   /** A recall pad said no: the tank has a flag, or has used one too lately (`left` seconds to go). */
   | { type: 'recall'; tank: number; refused: 'flag' | 'wait'; left: number }
   | { type: 'fuel'; action: 'boom'; id: number; x: number; y: number; by: number }
-  | { type: 'fuel'; action: 'up'; id: number; x: number; y: number };
+  | { type: 'fuel'; action: 'up'; id: number; x: number; y: number }
+  /** A tank put up a smoke screen at (x, y). */
+  | { type: 'smoke'; tank: number; x: number; y: number }
+  /** A tank began to be mended in its hangar (at x, y), and was mended all the way. */
+  | { type: 'repair'; action: 'start' | 'done'; tank: number; x: number; y: number };
 
 const FLAG_RETURN_TIME = 20;
 const FLAG_TOUCH = 20;
@@ -205,7 +209,11 @@ export class Match {
   readonly pads: Pad[];
   /** Fuel tanks, which explode when they are shot. */
   readonly fuelTanks: FuelTank[];
-  /** Whether tanks can jump, burn nitro and overheat their guns. */
+  /** The hangar behind the flag of every base that has room for one: its owner is mended lying in it. */
+  readonly hangars: Hangar[];
+  /** The smoke screens that are up. */
+  readonly smokes: SmokeCloud[] = [];
+  /** Whether tanks can jump, burn nitro, put up smoke and overheat their guns. */
   readonly abilities: boolean;
   /** One shared key, not inventory or loot per team. */
   raidKey: RaidKey | null;
@@ -213,6 +221,7 @@ export class Match {
   private ais: (TankAI | null)[];
   private pickupT = 2;
   private pickupId = 0;
+  private smokeId = 0;
   private placesLeft: number;
   /** Ramming cool-down per pair of tanks, so one shove hurts once. */
   private ramT = new Map<number, number>();
@@ -222,6 +231,8 @@ export class Match {
   private beamT = 0;
   /** When a tank may next be told by a recall pad that it was refused. */
   private padNoteT = new Map<number, number>();
+  /** When a tank may next be told (with a sound) that it began to be mended: a hit stops the repair, and it starts again at once. */
+  private repairNoteT = new Map<number, number>();
 
   constructor(setup: MatchSetup) {
     this.setup = setup;
@@ -252,6 +263,7 @@ export class Match {
     this.turrets = plan.turrets;
     this.pads = plan.pads;
     this.fuelTanks = plan.fuelTanks;
+    this.hangars = plan.hangars;
     this.abilities = setup.abilities !== false;
     this.raidGround = plan.raidGround;
     this.raidKey = plan.keyCaches.length ? { state: 'hidden', tile: raidRng.pick(plan.keyCaches).tile } : null;
@@ -333,7 +345,9 @@ export class Match {
     this.updateHazards(dt);
     this.updateTurrets(dt);
     this.updatePads(dt);
+    this.updateHangars(dt);
     this.updateFuel(dt);
+    this.updateSmoke(dt);
     this.updateFlags(dt);
     this.updateRespawns(dt);
     for (const [k, v] of this.ramT) {
@@ -344,7 +358,7 @@ export class Match {
   }
 
   // -------------------------------------------------------------------------------------------------------------------
-  // Abilities: the guns cool down, a jump is asked for, nitro is held.
+  // Abilities: the guns cool down, a jump or a smoke screen is asked for, nitro is held.
 
   private abilityControls(t: Tank, dt: number): void {
     const c = t.control;
@@ -352,11 +366,42 @@ export class Match {
     if (!this.abilities) {
       c.jump = false;
       c.nitro = false;
+      c.smoke = false;
       return;
+    }
+    if (c.smoke) {
+      c.smoke = false;
+      this.trySmoke(t);
     }
     if (!c.jump) return;
     c.jump = false;
     this.tryJump(t);
+  }
+
+  /** Puts up a smoke screen where the tank stands (not while it is in the air). */
+  private trySmoke(t: Tank): void {
+    if (t.air > 0 || t.smokeCd > 0) return;
+    t.smokeCd = SMOKE_COOLDOWN;
+    this.smokes.push({ id: this.smokeId++, owner: t.id, x: t.x, y: t.y, age: 0 });
+    this.events.push({ type: 'smoke', tank: t.id, x: t.x, y: t.y });
+  }
+
+  private updateSmoke(dt: number): void {
+    for (let i = this.smokes.length - 1; i >= 0; i--) {
+      const c = this.smokes[i]!;
+      c.age += dt;
+      if (c.age >= SMOKE.life) this.smokes.splice(i, 1);
+    }
+  }
+
+  /**
+   * Whether smoke blocks the view between two points: the line between them crosses the thick of a cloud (or starts in it), and they
+   * are not near enough to see through it. The computer tanks, the auto-aim, homing rockets, tesla coils and the arena's turrets (not
+   * the towers of the bases) cannot pick out a tank like that; shells fly on and hit it all the same.
+   */
+  concealed(a: Vec2, b: Vec2): boolean {
+    if (!this.smokes.length || Math.hypot(a.x - b.x, a.y - b.y) <= SMOKE.seen) return false;
+    return this.smokes.some((c) => pointSegmentDist2(c.x, c.y, a.x, a.y, b.x, b.y) < smokeCover(c) ** 2);
   }
 
   /**
@@ -524,7 +569,7 @@ export class Match {
     let best = -1;
     let bestScore = Infinity;
     for (const o of this.tanks) {
-      if (o === t || !o.alive || o.air > 0) continue;
+      if (o === t || !o.alive || o.air > 0 || this.concealed(o, t)) continue;
       const dx = o.x - t.x;
       const dy = o.y - t.y;
       const d = Math.hypot(dx, dy);
@@ -551,7 +596,7 @@ export class Match {
       let best: Tank | null = null;
       let bestD = reach;
       for (const o of this.tanks) {
-        if (o === t || !o.alive || o.air > 0 || hit.has(o.id)) continue;
+        if (o === t || !o.alive || o.air > 0 || hit.has(o.id) || this.concealed(o, from)) continue;
         const dx = o.x - from.x;
         const dy = o.y - from.y;
         const d = Math.hypot(dx, dy) - o.radius;
@@ -967,7 +1012,7 @@ export class Match {
     return null;
   }
 
-  /** A shell, a beam or a blast against a turret: it loses armour, and when it has none left it is wrecked until it is rebuilt. */
+  /** A shell, a beam or a blast against a turret: it loses armour, and when it has none left it is wrecked for good. */
   private hitTurret(u: Turret, dmg: number, by: number): void {
     if (!u.alive) return;
     u.hp -= dmg;
@@ -977,7 +1022,6 @@ export class Match {
     u.alive = false;
     u.hp = 0;
     u.target = -1;
-    u.respawnT = turretSpec(u).respawn;
     this.events.push({ type: 'turret', action: 'down', id: u.id, team: u.team, x: u.x, y: u.y, by });
     this.events.push({ type: 'explosion', x: u.x, y: u.y, radius: 56, color: '#ffb347' });
   }
@@ -1229,25 +1273,13 @@ export class Match {
 
   private updateTurrets(dt: number): void {
     for (const u of this.turrets) {
-      const spec = turretSpec(u);
+      // A wrecked turret stays wrecked; and a base that is out has no towers left to defend it.
+      if (!u.alive) continue;
       if (u.team >= 0 && this.tanks[u.team]!.out) {
-        // A base that is out has no towers left to defend it.
         u.alive = false;
-        u.respawnT = Infinity;
         continue;
       }
-      if (!u.alive) {
-        u.respawnT -= dt;
-        if (u.respawnT <= 0) {
-          u.alive = true;
-          u.hp = spec.hp;
-          u.flash = 0;
-          u.cooldown = 1.5;
-          u.target = -1;
-          this.events.push({ type: 'turret', action: 'up', id: u.id, team: u.team, x: u.x, y: u.y });
-        }
-        continue;
-      }
+      const spec = turretSpec(u);
       u.flash = Math.max(0, u.flash - dt * 3);
       u.recoil = Math.max(0, u.recoil - dt * 5);
       u.cooldown = Math.max(0, u.cooldown - dt);
@@ -1273,6 +1305,8 @@ export class Match {
   /** Whether a turret can see and hit this tank: an enemy, in range, with a clear line (a plasma launcher only needs to see it). */
   private turretSees(u: Turret, t: Tank, range: number): boolean {
     if (!t.alive || t.air > 0 || t.id === u.team) return false;
+    // The cannons and launchers of the arena cannot see into smoke (the towers of a base know their ground too well).
+    if (u.team < 0 && this.concealed(t, u)) return false;
     const d = Math.hypot(t.x - u.x, t.y - u.y);
     if (d > range || d < turretSpec(u).minRange) return false;
     return u.kind === 'plasma' && u.team < 0 ? lineOfSight(this.arena, u.x, u.y, t.x, t.y) : this.laneClear(u.x, u.y, t, u.team, undefined, u);
@@ -1397,13 +1431,19 @@ export class Match {
     }
     t.recallT += dt;
     if (t.recallT < RECALL_TIME) return;
+    // Home is the hangar, facing the way out, when the base has one: arriving hurt, the tank is mended there. Otherwise just in front of the flag.
+    const bay = this.hangarOf(t.id);
     const b = this.baseOf(t.id);
     const angle = Math.atan2(this.arena.h / 2 - b.y, this.arena.w / 2 - b.x);
-    const x = b.x + Math.cos(angle) * 34;
-    const y = b.y + Math.sin(angle) * 34;
+    const x = bay ? bay.x : b.x + Math.cos(angle) * 34;
+    const y = bay ? bay.y : b.y + Math.sin(angle) * 34;
     this.events.push({ type: 'teleport', tank: t.id, kind: 'home', x: t.x, y: t.y, tx: x, ty: y });
     pad.flash = 1;
     this.moveTo(t, x, y);
+    if (bay) {
+      t.angle = wrapAngle(bay.angle + Math.PI);
+      t.turret = t.angle;
+    }
     t.recallCd = RECALL_COOLDOWN;
     // Some cover on arrival, as after a respawn.
     t.shield = Math.max(t.shield, SPAWN_SHIELD);
@@ -1415,6 +1455,39 @@ export class Match {
     if (!t.human || (this.padNoteT.get(t.id) ?? -1) > this.time) return;
     this.padNoteT.set(t.id, this.time + 2.5);
     this.events.push({ type: 'recall', tank: t.id, refused, left });
+  }
+
+  // -------------------------------------------------------------------------------------------------------------------
+  // Hangars.
+
+  /** The hangar of a team's base, when it has one. */
+  hangarOf(team: number): Hangar | undefined {
+    return this.hangars.find((h) => h.team === team);
+  }
+
+  /**
+   * A tank that lies still in its own hangar is mended, little by little: it must be on the ground, slow, and not have been hit for a
+   * moment. Fires go out as soon as it is inside.
+   */
+  private updateHangars(dt: number): void {
+    for (const h of this.hangars) {
+      const t = this.tanks[h.team]!;
+      const inside = t.alive && !t.out && t.air <= 0 && inHangar(h, t);
+      if (inside) t.burnT = 0;
+      if (inside && t.armour < t.maxArmour && t.speed < HANGAR.still && t.hitT >= HANGAR.calm) {
+        if (!t.repairing && (this.repairNoteT.get(t.id) ?? -1) <= this.time) {
+          this.repairNoteT.set(t.id, this.time + 5);
+          this.events.push({ type: 'repair', action: 'start', tank: t.id, x: h.x, y: h.y });
+        }
+        t.repairing = true;
+        t.armour = Math.min(t.maxArmour, t.armour + t.maxArmour * HANGAR.rate * dt);
+        if (t.armour >= t.maxArmour) {
+          t.repairing = false;
+          this.events.push({ type: 'repair', action: 'done', tank: t.id, x: h.x, y: h.y });
+        }
+      } else t.repairing = false;
+      h.lit = clamp(h.lit + (t.repairing ? 3 : -3) * dt, 0, 1);
+    }
   }
 
   /** A shot, a beam or a blast against a fuel tank: it loses armour, and when that is gone it is lit, and explodes as the fuse burns down. */
@@ -1462,6 +1535,8 @@ export class Match {
   }
 
   private steerRocket(p: Projectile, dt: number): void {
+    // A rocket loses the tank it chases when that disappears into smoke.
+    if (p.target >= 0 && this.concealed(this.tanks[p.target]!, p)) p.target = -1;
     const target = p.target >= 0 ? this.tanks[p.target] : undefined;
     const speed = Math.min(Math.hypot(p.vx, p.vy) + 380 * dt, 520);
     let ang = Math.atan2(p.vy, p.vx);
