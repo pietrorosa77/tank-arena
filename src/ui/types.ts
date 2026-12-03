@@ -28,7 +28,8 @@ export interface AppApi {
   openHelp(): void;
   openFlagGuide(): void;
   openSettings(): void;
-  /** Closes the overlay on top (help, settings) and goes back to the screen under it. */
+  openCredits(): void;
+  /** Closes the top overlay and goes back to the screen under it. */
   closeOverlay(): void;
   /** Starts a battle; `inputs` says what each player drives with and how they aim (the last ones used when not given). */
   startMatch(setup: MatchSetup, inputs?: PlayerInput[]): void;

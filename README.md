@@ -9,6 +9,7 @@ It is built the same way as its sibling [Turbo Mayhem](https://github.com/pietro
 **Play online: <https://pietrorosa77.github.io/tank-arena/>**
 
 Choose **BACK TO GAME COLLECTION** on the title screen to open [Pietro's Arcade](https://pietrorosa77.github.io/tank-arena/arcade/).
+Choose **CREDITS** to see who made Tank Arena and open its source code.
 
 ## Contents
 
@@ -244,7 +245,7 @@ The game is a TypeScript program built with Vite. It has **no runtime dependenci
 
 ```mermaid
 flowchart TB
-    UI["<b>src/ui</b><br/>the App controller and the screens:<br/>title, setup, help, settings, pause, results"]
+    UI["<b>src/ui</b><br/>the App controller and the screens:<br/>title, setup, help, settings, credits, pause, results"]
     REN["<b>src/render</b><br/>MatchView, arena canvas, tank art,<br/>effects, night layer, HUD"]
     CORE["<b>src/core</b><br/>keyboard and mouse, game pads and rumble,<br/>touch sticks, audio, settings"]
     GAME["<b>src/game</b><br/>Match, tanks, weapons, flags, pickups,<br/>AI, arena generator, game data"]
@@ -301,6 +302,8 @@ stateDiagram-v2
     [*] --> Title
     Title --> Setup: PLAY or MULTIPLAYER
     Title --> Battle: QUICK REMATCH
+    Title --> Credits: CREDITS
+    Credits --> Title: BACK
     Setup --> Battle: START BATTLE
     Setup --> Title: BACK
     Battle --> Paused: Esc or P

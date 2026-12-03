@@ -395,6 +395,20 @@ p {
   width: min(600px, 100%);
 }
 
+.credits .card {
+  width: min(440px, 100%);
+  text-align: center;
+}
+
+.credits-name {
+  font-size: clamp(26px, 5vw, 36px);
+  font-weight: 800;
+}
+
+.credits a.btn {
+  text-decoration: none;
+}
+
 table {
   border-collapse: collapse;
   width: 100%;

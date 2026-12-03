@@ -10,6 +10,7 @@ import { Match, STEP, type MatchSetup } from '../game/match';
 import { assistAim } from '../game/aim';
 import { steerTo, type Tank } from '../game/tank';
 import { MatchView, VIEW_ZOOM, type AimInfo } from '../render/view';
+import { creditsScreen } from './credits';
 import { clear } from './dom';
 import { flagGuideScreen, helpScreen } from './help';
 import { focusFirst, navigate } from './nav';
@@ -160,6 +161,10 @@ export class App implements AppApi {
     this.pushOverlay(settingsScreen(this));
   }
 
+  openCredits(): void {
+    this.pushOverlay(creditsScreen(this));
+  }
+
   closeOverlay(): void {
     const top = this.overlays.pop();
     if (top) {
@@ -305,10 +310,10 @@ export class App implements AppApi {
       top.back?.();
       return true;
     }
-    // While a button has the focus the browser presses it on Enter by itself; Space is held back from the page, and a pad
-    // button is not a key at all, so press it here.
+    // Enter activates a focused button or link natively. Space is held back from the page, and pad input has no native click.
     const focused = document.activeElement;
-    if ((code === 'Enter' || code === 'Space') && focused instanceof HTMLButtonElement && top.el.contains(focused)) {
+    if ((code === 'Enter' || code === 'NumpadEnter' || code === 'Space') &&
+        (focused instanceof HTMLButtonElement || focused instanceof HTMLAnchorElement) && top.el.contains(focused)) {
       if (code === 'Space' || fromPad) focused.click();
       return true;
     }
