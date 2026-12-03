@@ -16,6 +16,7 @@ export function titleScreen(app: AppApi): Screen {
       last ? button('QUICK REMATCH', () => app.startMatch({ ...last, seed: (Math.random() * 2 ** 31) >>> 0 })) : null,
       button('HOW TO PLAY', () => app.openHelp()),
       button('SETTINGS', () => app.openSettings()),
+      button('ALL GAMES', () => window.location.assign('./arcade/index.html'), 'small'),
     ),
     h('div', { class: 'footer' }, app.touchDevice() ? 'Left thumb drives. Right thumb fires, and aims in Manual mode.' : 'WASD drive · click or Space fires · choose Auto or Manual aim in setup · game pads work too'),
   );
