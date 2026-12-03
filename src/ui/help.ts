@@ -1,7 +1,10 @@
-import { FLAG_GUIDE_KEY, keyName } from '../core/controls';
+import { FLAG_GUIDE_KEY, KEYSETS, keyName, type KeyScheme } from '../core/controls';
 import { FLAG_LOCK_TIME, PICKUP_INFO, TANK_ORDER, TANKS, WEAPON_ORDER, WEAPONS, type PickupKind } from '../game/data';
 import { CHICKEN_BOOST_TIME, FENCE_DOWN_TIME, KEY_LOCK_TIME, KILL_SHIELD_TIME } from '../game/defences';
+import { FUEL, RECALL_COOLDOWN, RECALL_TIME } from '../game/extras';
 import { ALERT_RANGE, LASER, TURRETS } from '../game/hazards';
+import { HEAT_COOL, HEAT_RESUME, HEAT_VENT, JUMP_COOLDOWN, JUMP_RANGE, NITRO_SPEED } from '../game/tank';
+import { TILE } from '../game/arena';
 import { button, h } from './dom';
 import type { AppApi, Screen } from './types';
 
@@ -10,6 +13,10 @@ function towerText(): string {
   const t = TURRETS.tower;
   return `Three cannon towers guard every base. Each fires at enemies within ${t.range} px (${Math.round(t.range * ALERT_RANGE)} px, and faster, while the base is on alert: its fence is down or its generators are exposed), goes for the flag thief and the raider that has the key first, and can be wrecked (it is rebuilt after ${t.respawn} seconds). Your cannon reaches ${WEAPONS.cannon.range} px: a dashed ring shows how far a tower can hit, so shoot the towers from outside it before you go in. Walls hide you from them.`;
 }
+
+/** How long a full set of guns takes to cool from overheated to ready, and from nothing to jammed with the cannon fired flat out. */
+const ventSeconds = (): number => Math.round((1 - HEAT_RESUME) / HEAT_VENT);
+const cannonJamSeconds = (): number => Math.round(1 / (WEAPONS.cannon.heat / WEAPONS.cannon.cooldown - HEAT_COOL));
 
 function defenceSteps(): HTMLElement {
   return h(
@@ -51,6 +58,8 @@ export function helpScreen(app: AppApi): Screen {
         ['Left thumb', 'Drive: the tank heads where you push'],
         ['Right thumb', 'Aim in Manual mode; push far to fire in either mode'],
         ['WEAPON button', 'Switch to the next weapon'],
+        ['JUMP button', 'Jump'],
+        ['NITRO button', 'Nitro, while you hold it'],
         ['II button', 'Pause'],
       ]
     : [
@@ -61,22 +70,27 @@ export function helpScreen(app: AppApi): Screen {
         ['Z / C', 'Turn the turret in Manual mode'],
         ['Q / E, mouse wheel', 'Previous / next weapon'],
         ['1 … 0', 'Pick a weapon'],
+        ['X, right click or \\', 'Jump'],
+        ['L-SHIFT or /', 'Nitro, while you hold it'],
         ['Esc or P', 'Pause'],
         [keyName(FLAG_GUIDE_KEY), 'Open the flag shield guide during a battle'],
         ['M', 'Sound on / off'],
       ];
   // Several people on one keyboard: each has a corner of it.
-  const sets: [string, string, string, string, string][] = [
-    ['WASD', 'W A S D', 'SPACE', 'Q / E', 'Z / C'],
-    ['Arrows', '↑ ← ↓ →', 'ENTER or R-SHIFT', ', / .', "; / '"],
-    ['IJKL', 'I J K L', 'H', 'U / O', 'Y / N'],
-    ['Numpad', '8 4 5 6', '0', '7 / 9', '1 / 3'],
+  const row = (id: KeyScheme, name: string, drive: string, fire: string, weapons: string, turret: string): string[] => [name, drive, fire, weapons, turret, keyName(KEYSETS[id].jump[0]!), keyName(KEYSETS[id].nitro[0]!)];
+  const sets: string[][] = [
+    row('wasd', 'WASD', 'W A S D', 'SPACE', 'Q / E', 'Z / C'),
+    row('arrows', 'Arrows', '↑ ← ↓ →', 'ENTER or R-SHIFT', ', / .', "; / '"),
+    row('ijkl', 'IJKL', 'I J K L', 'H', 'U / O', 'Y / N'),
+    row('numpad', 'Numpad', '8 4 5 6', '0', '7 / 9', '1 / 3'),
   ];
   const pad: [string, string][] = [
     ['Left stick', 'Drive: the tank heads where you push'],
     ['D-pad', 'Forwards / backwards, turn the hull'],
     ['Right stick', 'Aim in Manual mode (push further to lob the mortar further)'],
-    ['RT, LT or A', 'Fire'],
+    ['RT or A', 'Fire'],
+    ['LT', 'Nitro, while you hold it'],
+    ['B', 'Jump'],
     ['LB / RB (or X / Y)', 'Previous / next weapon'],
     ['START', 'Pause (and resume)'],
     ['Menus', 'D-pad or left stick to move, A to choose, B to go back'],
@@ -122,12 +136,31 @@ export function helpScreen(app: AppApi): Screen {
         ),
         h('h2', null, 'Seeing more of the arena'),
         h('p', null, 'VIEW RANGE (in SETTINGS, or the pause menu during a battle) zooms the camera out so that you can see danger coming: Close, Normal or Wide. The minimap also shows the lasers (with their beams), the turrets and the towers.'),
+        h('h2', null, 'Tank abilities'),
+        h('p', { class: 'dim' }, 'On unless switched off in the battle setup (TANK ABILITIES). They are for fighting smarter, not just faster: pace your shots, run when you must, and leap out of trouble.'),
+        h(
+          'ul',
+          null,
+          h('li', null, h('strong', { style: 'color:#ff9a2b' }, 'Overheating. '), `Every shot heats the guns. The HEAT bar on your panel (and the thin bar under every tank's armour, so that you can see your enemies') fills as you fire and empties when you stop. When it is full the guns jam, and cannot fire until they have vented (about ${ventSeconds()} seconds): fire the cannon flat out and it jams in about ${cannonJamSeconds()} seconds. Fire in bursts, and take cover to cool off. A jammed enemy is an easy target.`),
+          h('li', null, h('strong', { style: 'color:#58c8ff' }, 'Nitro. '), `Hold NITRO to drive ${NITRO_SPEED} times as fast while the NITRO bar lasts (it only burns while you drive, and refills when you let go). Run for it, take a flag home, or ram: a fast hit hurts more.`),
+          h('li', null, h('strong', { style: 'color:#5dff9a' }, 'Jump. '), `Tap JUMP to leap about ${(JUMP_RANGE / TILE).toFixed(1)} tiles forward (backwards when you are reversing). In the air nothing can touch you: shells fly under you and beams and blasts miss, but you cannot fire. You clear walls, crates, water, mud and mines, but not an electric fence or a flag shield, and you need a free place to come down. You can jump again after ${JUMP_COOLDOWN} seconds (the JUMP bar fills).`),
+        ),
+        h('h2', null, 'Teleporters and recall pads'),
+        h('p', { class: 'dim' }, 'On unless switched off in the battle setup (ARENA EXTRAS). Pads lie on open ground far from the bases and are named on the screen when you are near.'),
+        h(
+          'ul',
+          null,
+          h('li', null, h('strong', { style: 'color:#ff5fd2' }, 'Teleporters '), 'come in pairs of one colour: drive onto one and you come out of its twin at once, still facing the same way (then drive off it before you can use a pad again). A tank can bring a flag or the key through. The computer tanks drive to one on purpose when its twin saves them a long drive, and never step on one by accident.'),
+          h('li', null, h('strong', { style: 'color:#f2f5ff' }, 'Recall pads '), `(the house) take you home: stay on one for ${RECALL_TIME} seconds, while a ring fills, and you are sent to your own base with a short shield. A tank can use a recall pad once in ${RECALL_COOLDOWN} seconds, and a tank with a flag cannot use one at all. The computer tanks use them to get away when they are badly hurt.`),
+        ),
+        h('h2', null, 'Fuel tanks'),
+        h('p', null, `The orange drums with a flame on them. A few shots (or any blast) light one, and a moment later it explodes: up to ${FUEL.damage} damage at the centre, less farther out (a dashed ring shows the blast's ${FUEL.blast} px reach), and tanks in it catch fire. It hurts everybody in the blast, you too: shoot from a distance, ideally when an enemy is next to it. Drums standing together go off in a chain, and a wrecked one is replaced after ${FUEL.respawn} seconds. Computer tanks do shoot a drum that has an enemy beside it.`),
         h('h2', null, 'Controls'),
         h('p', { class: 'dim' }, 'Choose keyboard or game pad in the battle setup (the Controls row of each player), which also lists what every key does. During a battle the pause menu shows them again.'),
         h('table', { class: 'keys' }, ...keys.map(([k, d]) => h('tr', null, h('td', null, h('kbd', null, k)), h('td', null, d)))),
         h('h2', null, 'Split screen: 2 to 4 players'),
         h('p', null, 'Choose MULTIPLAYER and how many people play: the screen is shared, each picks a tank, a colour and their controls, with computer tanks or none at all. Each set of keys has its own corner of the keyboard; game pads are best for three or four.'),
-        h('table', { class: 'keys' }, h('tr', null, h('th', null, 'Keys'), h('th', null, 'Drive'), h('th', null, 'Fire'), h('th', null, 'Weapons'), h('th', null, 'Turret')), ...sets.map((r) => h('tr', null, ...r.map((c, i) => h('td', null, i === 0 ? h('b', null, c) : h('kbd', null, c)))))),
+        h('table', { class: 'keys' }, h('tr', null, h('th', null, 'Keys'), h('th', null, 'Drive'), h('th', null, 'Fire'), h('th', null, 'Weapons'), h('th', null, 'Turret'), h('th', null, 'Jump'), h('th', null, 'Nitro')), ...sets.map((r) => h('tr', null, ...r.map((c, i) => h('td', null, i === 0 ? h('b', null, c) : h('kbd', null, c)))))),
         h('h2', null, 'Game pad'),
         h('table', { class: 'keys' }, ...pad.map(([k, d]) => h('tr', null, h('td', null, h('kbd', null, k)), h('td', null, d)))),
         h('h2', null, 'Turret aim: auto or manual'),

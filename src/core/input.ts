@@ -1,4 +1,6 @@
 /** Keyboard, mouse and wheel, as the game reads them each frame. */
+import { MOUSE_JUMP } from './controls';
+
 export class Input {
   private down = new Set<string>();
   private presses: string[] = [];
@@ -32,6 +34,8 @@ export class Input {
     });
     canvas.addEventListener('mousedown', (e) => {
       if (e.button === 0) this.mouseDown = true;
+      // The right button is a jump: reported with the key presses.
+      else if (e.button === 2) this.presses.push(MOUSE_JUMP);
       this.mouseMovedAt = performance.now();
     });
     window.addEventListener('mouseup', (e) => {

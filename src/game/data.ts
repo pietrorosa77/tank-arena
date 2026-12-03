@@ -35,19 +35,21 @@ export interface WeaponDef {
   splash: number;
   /** Random spread of a shot, in radians. */
   spread: number;
+  /** How much each shot heats the tank's guns (1 is overheated): fired as fast as it can, every weapon overheats in a few seconds. */
+  heat: number;
 }
 
 export const WEAPONS: Record<WeaponId, WeaponDef> = {
-  cannon: { id: 'cannon', name: 'Cannon', short: 'CAN', desc: 'Reliable shells. Never runs dry.', color: '#ffd86b', damage: 16, cooldown: 0.65, speed: 560, range: 620, maxAmmo: Infinity, pickupAmmo: 0, splash: 0, spread: 0.02 },
-  minigun: { id: 'minigun', name: 'Minigun', short: 'MIN', desc: 'A storm of small bullets.', color: '#fff2a8', damage: 2.4, cooldown: 0.075, speed: 820, range: 520, maxAmmo: 240, pickupAmmo: 160, splash: 0, spread: 0.09 },
-  rockets: { id: 'rockets', name: 'Homing Rockets', short: 'RKT', desc: 'Lock on to the nearest enemy in front of the turret.', color: '#ff8a3d', damage: 22, cooldown: 0.85, speed: 300, range: 760, maxAmmo: 14, pickupAmmo: 8, splash: 46, spread: 0.05 },
-  flamer: { id: 'flamer', name: 'Flamethrower', short: 'FLM', desc: 'Short range, sets tanks on fire.', color: '#ff5a1f', damage: 34, cooldown: 0.05, speed: 300, range: 165, maxAmmo: 200, pickupAmmo: 120, splash: 0, spread: 0.22 },
-  ricochet: { id: 'ricochet', name: 'Ricochet', short: 'RIC', desc: 'Shells that bounce off walls three times.', color: '#7dffb2', damage: 14, cooldown: 0.4, speed: 520, range: 1400, maxAmmo: 36, pickupAmmo: 24, splash: 0, spread: 0.01 },
-  mortar: { id: 'mortar', name: 'Mortar', short: 'MOR', desc: 'Lobbed over walls to where you aim. Big blast.', color: '#c8a2ff', damage: 38, cooldown: 1.3, speed: 0, range: 470, maxAmmo: 10, pickupAmmo: 6, splash: 72, spread: 0 },
-  tesla: { id: 'tesla', name: 'Tesla Coil', short: 'TSL', desc: 'Lightning that jumps from tank to tank.', color: '#6fe6ff', damage: 12, cooldown: 0.42, speed: 0, range: 210, maxAmmo: 30, pickupAmmo: 20, splash: 0, spread: 0 },
-  mines: { id: 'mines', name: 'Mines', short: 'MNE', desc: 'Dropped behind the tank, armed after a moment.', color: '#ff4d6d', damage: 42, cooldown: 0.6, speed: 0, range: 0, maxAmmo: 6, pickupAmmo: 4, splash: 52, spread: 0 },
-  railgun: { id: 'railgun', name: 'Railgun', short: 'RAL', desc: 'Instant beam that pierces every tank in line.', color: '#ff6bf2', damage: 44, cooldown: 1.7, speed: 0, range: 900, maxAmmo: 6, pickupAmmo: 4, splash: 0, spread: 0 },
-  frost: { id: 'frost', name: 'Frost Cannon', short: 'FRZ', desc: 'Freezing orbs that slow the target down.', color: '#a8e8ff', damage: 9, cooldown: 0.5, speed: 460, range: 600, maxAmmo: 18, pickupAmmo: 12, splash: 26, spread: 0.02 },
+  cannon: { id: 'cannon', name: 'Cannon', short: 'CAN', desc: 'Reliable shells. Never runs dry.', color: '#ffd86b', damage: 16, cooldown: 0.65, speed: 560, range: 620, maxAmmo: Infinity, pickupAmmo: 0, splash: 0, spread: 0.02, heat: 0.26 },
+  minigun: { id: 'minigun', name: 'Minigun', short: 'MIN', desc: 'A storm of small bullets.', color: '#fff2a8', damage: 2.4, cooldown: 0.075, speed: 820, range: 520, maxAmmo: 240, pickupAmmo: 160, splash: 0, spread: 0.09, heat: 0.034 },
+  rockets: { id: 'rockets', name: 'Homing Rockets', short: 'RKT', desc: 'Lock on to the nearest enemy in front of the turret.', color: '#ff8a3d', damage: 22, cooldown: 0.85, speed: 300, range: 760, maxAmmo: 14, pickupAmmo: 8, splash: 46, spread: 0.05, heat: 0.3 },
+  flamer: { id: 'flamer', name: 'Flamethrower', short: 'FLM', desc: 'Short range, sets tanks on fire.', color: '#ff5a1f', damage: 34, cooldown: 0.05, speed: 300, range: 165, maxAmmo: 200, pickupAmmo: 120, splash: 0, spread: 0.22, heat: 0.022 },
+  ricochet: { id: 'ricochet', name: 'Ricochet', short: 'RIC', desc: 'Shells that bounce off walls three times.', color: '#7dffb2', damage: 14, cooldown: 0.4, speed: 520, range: 1400, maxAmmo: 36, pickupAmmo: 24, splash: 0, spread: 0.01, heat: 0.18 },
+  mortar: { id: 'mortar', name: 'Mortar', short: 'MOR', desc: 'Lobbed over walls to where you aim. Big blast.', color: '#c8a2ff', damage: 38, cooldown: 1.3, speed: 0, range: 470, maxAmmo: 10, pickupAmmo: 6, splash: 72, spread: 0, heat: 0.4 },
+  tesla: { id: 'tesla', name: 'Tesla Coil', short: 'TSL', desc: 'Lightning that jumps from tank to tank.', color: '#6fe6ff', damage: 12, cooldown: 0.42, speed: 0, range: 210, maxAmmo: 30, pickupAmmo: 20, splash: 0, spread: 0, heat: 0.2 },
+  mines: { id: 'mines', name: 'Mines', short: 'MNE', desc: 'Dropped behind the tank, armed after a moment.', color: '#ff4d6d', damage: 42, cooldown: 0.6, speed: 0, range: 0, maxAmmo: 6, pickupAmmo: 4, splash: 52, spread: 0, heat: 0 },
+  railgun: { id: 'railgun', name: 'Railgun', short: 'RAL', desc: 'Instant beam that pierces every tank in line.', color: '#ff6bf2', damage: 44, cooldown: 1.7, speed: 0, range: 900, maxAmmo: 6, pickupAmmo: 4, splash: 0, spread: 0, heat: 0.45 },
+  frost: { id: 'frost', name: 'Frost Cannon', short: 'FRZ', desc: 'Freezing orbs that slow the target down.', color: '#a8e8ff', damage: 9, cooldown: 0.5, speed: 460, range: 600, maxAmmo: 18, pickupAmmo: 12, splash: 26, spread: 0.02, heat: 0.2 },
 };
 
 export const WEAPON_ORDER: WeaponId[] = ['cannon', 'minigun', 'rockets', 'flamer', 'ricochet', 'mortar', 'tesla', 'mines', 'railgun', 'frost'];

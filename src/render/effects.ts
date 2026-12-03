@@ -79,8 +79,13 @@ export class Effects {
     this.add({ kind: 'smoke', x, y, vx: (Math.random() - 0.5) * 20, vy: (Math.random() - 0.5) * 20 - 10, life: 0.8 + Math.random() * 0.6, max: 1.4, size, color });
   }
 
-  fire(x: number, y: number, vx: number, vy: number): void {
-    this.add({ kind: 'fire', x, y, vx, vy, life: 0.25, max: 0.25, size: 7 + Math.random() * 5, color: Math.random() < 0.5 ? '#ff7a1a' : '#ffcf3f' });
+  fire(x: number, y: number, vx: number, vy: number, color?: string): void {
+    this.add({ kind: 'fire', x, y, vx, vy, life: 0.25, max: 0.25, size: 7 + Math.random() * 5, color: color ?? (Math.random() < 0.5 ? '#ff7a1a' : '#ffcf3f') });
+  }
+
+  /** A ring that spreads from (x, y) to `radius`: a landing, or a pad being used. */
+  ring(x: number, y: number, radius: number, color: string): void {
+    this.add({ kind: 'ring', x, y, vx: 0, vy: 0, life: 0.4, max: 0.4, size: radius, color });
   }
 
   muzzle(x: number, y: number, angle: number, color: string, size = 1): void {

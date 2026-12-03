@@ -10,6 +10,7 @@ import { clamp, type Vec2 } from '../core/math';
 import { hashInts } from '../core/rng';
 import { blocksTank, LIQUID, TILE, WALL, type Arena } from '../game/arena';
 import { PICKUP_INFO, WEAPONS } from '../game/data';
+import { FUEL_COLOR } from '../game/extras';
 import { laserArm, PLASMA_COLOR, PLASMA_SPLASH } from '../game/hazards';
 import { LASER_COLOR, SENTRY_COLOR } from './hazardArt';
 import type { Cam, MatchView } from './view';
@@ -160,6 +161,9 @@ export class NightLayer {
       if (u.recoil > 0.5) glow(u.x + Math.cos(u.angle) * 30, u.y + Math.sin(u.angle) * 30, 110, 0.85, '#fff2b0', 0.35);
     }
     if (m.raidKey?.state === 'loose') glow(m.raidKey.x, m.raidKey.y, 75, 0.75, '#ffd36e', 0.35);
+    // Teleporters shine in their colours, and fuel tanks have a dull orange glow (a lit one a bright one).
+    for (const p of m.pads) glow(p.x, p.y, 90, 0.6 + p.flash * 0.3, p.color, 0.35);
+    for (const f of m.fuelTanks) if (f.alive) glow(f.x, f.y, 55, f.fuse >= 0 ? 0.9 : 0.4, FUEL_COLOR, 0.25);
     for (const t of m.tanks) {
       const b = m.baseOf(t.id);
       if (!t.out) glow(b.x, b.y, 120, 0.7, t.color, 0.3);

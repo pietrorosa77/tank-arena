@@ -15,6 +15,8 @@ It is built the same way as its sibling [Turbo Mayhem](https://github.com/pietro
 - [How to play](#how-to-play)
 - [Base defences](#base-defences)
 - [Arena hazards](#arena-hazards)
+- [Tank abilities](#tank-abilities)
+- [Arena extras](#arena-extras)
 - [Controls](#controls)
 - [Tanks](#tanks)
 - [Weapons](#weapons)
@@ -32,6 +34,8 @@ It is built the same way as its sibling [Turbo Mayhem](https://github.com/pietro
 - **Two ways to win a duel**: destroy a tank as many times as it has lives (2 to 5, you choose), or steal its flag and drive it onto your own base. The last tank standing wins.
 - **Base defences** (switchable): find the arena's **one shared key**, deliver it to an enemy lock and destroy both generators to breach the electric fence and magnetic flag shield, while **three cannon towers** on every fence shoot at you. See [Base defences](#base-defences).
 - **Arena hazards** (switchable): **laser pylons** with beams that sweep round and round, **plasma launchers** that lob glowing orbs, and **cannons**, all firing at everybody. Walls stop them, so cover matters. See [Arena hazards](#arena-hazards).
+- **Tank abilities** (switchable): your guns **overheat** (a bar fills as you fire, and they jam when it is full, so fire in bursts), **nitro** for a burst of speed, and a **jump** that carries you over walls and makes you untouchable for half a second. See [Tank abilities](#tank-abilities).
+- **Arena extras** (switchable): pairs of **teleporters**, **recall pads** that send you home, and **fuel tanks** that explode when shot and hurt everybody near them (you too). See [Arena extras](#arena-extras).
 - **Big, open arenas** with room to hide and to get away (about two and a half times the old area), and a **View range** setting (Close, Normal, Wide: the default) that zooms the camera out so that you see trouble coming.
 - **Bumpers** around the arena throw tanks back and deflect shots, and the **reflector** bonus sends every shot that hits you back at whoever fired it.
 - **Six tank models**, each with its own shape, handling, armour and special weapon: a nimble scout, a balanced battle tank, a twin-barrel heavy, a rocket carrier, a dozer-bladed rammer and a hover tank.
@@ -115,6 +119,28 @@ The cannons and launchers can be wrecked (and come back after 45 to 50 seconds).
 
 The minimap marks the lasers (with their beams, turning), the cannons, the launchers and the towers.
 
+## Tank abilities
+
+On unless **TANK ABILITIES** is switched off in the battle setup. They are for fighting smarter, not just faster: pace your shots, run when you must, and leap out of trouble. The computer tanks use them too.
+
+| Ability | How it works |
+| --- | --- |
+| **Overheating** | Every shot heats the guns (each weapon its own amount: a cannon shell 26%, a minigun bullet 3%, a mortar shell 40%; mines nothing). The **HEAT** bar on your panel fills as you fire and empties by 20% a second when you do not; a thin bar under every tank's armour shows the enemies' heat too. At 100% the guns **jam** (the weapon bar says OVERHEATED, the barrels glow and steam) and cannot fire until they have vented to 40%, about **2.4 seconds**. Fired flat out, the cannon jams after about **7 shells (4.4 seconds)**: fire in bursts, and take cover to cool off. A jammed enemy is an easy target. |
+| **Nitro** | Hold **NITRO** to drive **1.7 times as fast** while the **NITRO** bar lasts: it burns 40% of the tank a second, only while you are driving, and refills 16% a second once you have let go for 0.6 seconds. A tank that ran dry has to refill to 30% before it burns again. A fast tank also rams harder. |
+| **Jump** | Tap **JUMP** to leap about **3.5 tiles** forward (backwards when you are reversing), over walls, crates, water, mud and mines. In the air **nothing touches you**: shells fly under you, lasers, blasts and turrets miss, and you cannot fire. You need a free place to come down (a message tells you when there is none), you can never land inside an enemy electric fence or flag shield, and the next jump is **6 seconds** away (the **JUMP** bar fills). |
+
+The computer tanks hold their fire as their guns get hot (and fire anyway to finish a tank that is nearly dead), use nitro to run home with a flag, to chase a flag thief, to get away, or to cross the arena, and jump out of a laser beam or a plasma blast that is on them. Veterans also jump over shells that are about to hit them once they are hurt; rookies never jump.
+
+## Arena extras
+
+On unless **ARENA EXTRAS** is switched off in the battle setup. They lie on open ground, far from the bases and the locks (and never cut a route); each is named on the screen when you are near, and the minimap marks them.
+
+| Extra | What it does |
+| --- | --- |
+| **Teleporters** (a ring with a swirl, in the colour of the pair) | Come in **pairs**, far apart (one pair in a small arena, up to four in the biggest). Drive onto one and you come out of its twin at once, still facing the same way, then drive off before any pad can take you again. A tank can bring a flag or the key through. The computer tanks drive to one on purpose when its twin saves them a long drive, and never step on one by accident. |
+| **Recall pads** (white, with a house) | Stay on one for **1.2 seconds** (a ring fills up) and you are sent **home**, to your own base, with a short shield. Each tank can use a recall pad once in **20 seconds**, and a tank with a flag cannot use one at all, so they are an escape, not a way to take a flag home. Computer tanks that are badly hurt and have nobody on their tail use them. |
+| **Fuel tanks** (orange drums with a flame) | Solid, with a little armour: two cannon shells light one, and a fifth of a second later it **explodes**: up to **70 damage** at the centre and less out to **96 px** (a dashed ring shows how far), and tanks in the blast **catch fire**. It hurts **everybody in it, the one who shot it too**, and a kill goes to whoever set it off. Drums next to each other go off in a chain; a wrecked one is replaced after **50 seconds**. A computer tank shoots a drum when an enemy stands beside it and it is well away from the blast itself. |
+
 ## Controls
 
 Each player picks their controls in the battle setup (**Controls**: keyboard or game pad), and the setup lists what every key or button does; the pause menu shows them again, and a reminder shows at the start of every battle.
@@ -124,21 +150,23 @@ Each player picks their controls in the battle setup (**Controls**: keyboard or 
 | Drive | **W / S** or **↑ / ↓** forwards / backwards | **Left stick**: the tank heads where you push (or the **d-pad** like the keys) | Left thumb: the tank heads where you push |
 | Turn the hull | **A / D** or **← / →** | | |
 | Aim the turret (Manual) | **Mouse** or **Z / C** | **Right stick** (further out lobs the mortar further) | Right thumb |
-| Fire | **Space**, **Enter** or **left click** | **RT**, **LT** or **A** | Push the right thumb far out |
+| Fire | **Space**, **Enter** or **left click** | **RT** or **A** | Push the right thumb far out |
 | Previous / next weapon | **Q / E**, **, / .** or the **mouse wheel** | **LB / RB** (or **X / Y**) | **WEAPON** button |
 | Pick a weapon | **1 … 0** | | |
+| Jump (tap) | **X**, **right click** or **\\** | **B** | **JUMP** button |
+| Nitro (hold) | **Left Shift** or **/** | **LT** | **NITRO** button |
 | Pause | **Esc** or **P** | **START** (again to resume) | **II** button |
 | Flag shield guide | **F** | **Flag Shield Guide** in pause menu | **Flag Shield Guide** in pause menu |
 | Sound on / off | **M** | | |
 
 Alone, you can use both the WASD and the arrow keys. With several people on one keyboard, each has a corner of it:
 
-| Keys | Drive | Fire | Weapons | Turret by hand |
-| --- | --- | --- | --- | --- |
-| **WASD** | W A S D | Space | Q / E | Z / C |
-| **Arrows** | ↑ ← ↓ → | Enter or right Shift | , / . | ; / ' |
-| **IJKL** | I J K L | H | U / O | Y / N |
-| **Numpad** | 8 4 5 6 | 0 | 7 / 9 | 1 / 3 |
+| Keys | Drive | Fire | Weapons | Turret by hand | Jump | Nitro |
+| --- | --- | --- | --- | --- | --- | --- |
+| **WASD** | W A S D | Space | Q / E | Z / C | X | Left Shift |
+| **Arrows** | ↑ ← ↓ → | Enter or right Shift | , / . | ; / ' | \\ | / |
+| **IJKL** | I J K L | H | U / O | Y / N | G | B |
+| **Numpad** | 8 4 5 6 | 0 | 7 / 9 | 1 / 3 | 2 | . |
 
 A player can take game pad 1 to 4 instead; the setup says whether it is plugged in. **Esc** (or **START** on any pad) pauses for everybody.
 
@@ -172,7 +200,7 @@ The computer tanks take a random model each.
 | **Railgun** | Instant beam that pierces every tank in line. |
 | **Frost cannon** | Freezing orbs that slow the target down. |
 
-Blasts hurt their owner too, at half strength, and set off mines nearby.
+Blasts hurt their owner too, at half strength (a fuel tank's blast hurts you in full), and set off mines and fuel tanks nearby. Every shot heats the guns: see [Tank abilities](#tank-abilities).
 
 ## Bonuses
 
@@ -234,8 +262,8 @@ flowchart TB
 | --- | --- |
 | `game/data.ts` | Tank models, weapons, bonuses, themes, arena presets |
 | `game/arena.ts` | The arena generator (six layouts), collisions, line of sight, A* path finding |
-| `game/tank.ts` | A tank: movement, turret, armour, weapons carried; `steerTo` for drivers |
-| `game/match.ts` | A battle: one fixed step of the simulation, weapons, flags, bonuses, the rules |
+| `game/tank.ts` | A tank: movement, turret, armour, weapons carried, the heat of the guns, nitro fuel and jumps; `steerTo` for drivers |
+| `game/match.ts` | A battle: one fixed step of the simulation, weapons, flags, bonuses, pads, fuel tanks, jumps, the rules |
 | `game/ai.ts` | The computer driver of a tank |
 | `core/input.ts`, `core/touch.ts` | Keyboard and mouse; twin-stick touch controls |
 | `core/gamepad.ts`, `core/haptics.ts` | Game pads (standard layout): sticks, buttons, menu presses with key repeat, every pad at once; rumble per pad |
@@ -243,8 +271,10 @@ flowchart TB
 | `game/defences.ts` | Base defences: raid key, caches and locks, fences, generators, bumpers and bonus chickens |
 | `game/hazards.ts` | Turrets (the cannon towers of the bases, and the cannons and plasma launchers of the arena) and lasers: types, numbers, beam geometry and where they are placed |
 | `game/placement.ts` | Helpers to put objects in an arena without cutting any route (solid things may only stand where the free ground around them is one unbroken arc) |
+| `game/extras.ts` | Teleporter pads, recall pads and fuel tanks: types, numbers, and where they are placed |
 | `render/defenceArt.ts` | How the raid objectives, defences, bumpers and chickens look |
 | `render/hazardArt.ts` | How the turrets, towers, laser pylons and beams look, with the range rings |
+| `render/extrasArt.ts` | How the pads and fuel tanks look, with their names and the blast ring |
 | `game/aim.ts` | The automatic turret aim (the lock-on of **Turret aim: Auto**) |
 | `core/audio.ts` | Synthesised sound effects and the music sequencer |
 | `core/storage.ts` | Settings and the last setup, in localStorage |
@@ -310,12 +340,12 @@ One simulation step (`Match.step`) does this, in order:
 
 ```mermaid
 flowchart TB
-    A["TankAI.update for every computer tank, then weapon switching"] --> B["Tank.integrate: hull, grip (ice), mud, turbo, frost, turret; then pushed out of walls"]
+    A["TankAI.update for every computer tank, then weapon switching, the guns cooling, a jump if one was asked for"] --> B["Tank.integrate: hull, grip (ice), mud, turbo, nitro, frost, turret (or the flight of a jump); then pushed out of walls"]
     B --> C["burning, tank against tank (ramming damage)"]
-    C --> D["fire: shells, bullets, rockets, flames, mortar, tesla chain, railgun, mines"]
+    C --> D["fire: shells, bullets, rockets, flames, mortar, tesla chain, railgun, mines (and the heat of every shot)"]
     D --> E["projectiles: walls, crates, ricochets, hits, blasts"]
     E --> F["mines, bonuses, defences, raid key and chickens"]
-    F --> F2["lasers burn, turrets aim and fire"]
+    F --> F2["lasers burn, turrets aim and fire, pads send tanks places, fuel tanks burn down and blow up"]
     F2 --> G["flags: steal, carry, drop, return, capture (the owner is out)"]
     G --> H["respawns, then the end: one tank left, the player out, or the time limit"]
 ```
@@ -328,6 +358,6 @@ npm run typecheck    # tsc
 npm run build        # typecheck and build to dist/
 ```
 
-The tests cover the arena generator (every layout, 2 to 8 tanks, many seeds: bases clear, apart and reachable), the rules (flag lock and guard, capture, drop and return, lives and respawns, shields, bonuses, ammunition, weapon switching), whole battles among computer tanks on every arena, the game pad (sticks and dead zone, presses and menu repeat, the pad in use), rumble, the lamps of the night, the settings, several players (no computer tanks, distinct colours, when the battle ends), the automatic turret aim (and each player's choice of auto or manual), the key sets, base raids (cache access, key drops, locks, generators, fences and shields), chicken bonuses, bumpers and the reflector, and the towers and hazards (targeting, alert, kill credit, respawn, solidity, lasers and walls, plasma, placement on every arena, how the computer tanks dodge and lay siege).
+The tests cover the arena generator (every layout, 2 to 8 tanks, many seeds: bases clear, apart and reachable), the rules (flag lock and guard, capture, drop and return, lives and respawns, shields, bonuses, ammunition, weapon switching), whole battles among computer tanks on every arena, the game pad (sticks and dead zone, presses and menu repeat, the pad in use), rumble, the lamps of the night, the settings, several players (no computer tanks, distinct colours, when the battle ends), the automatic turret aim (and each player's choice of auto or manual), the key sets, base raids (cache access, key drops, locks, generators, fences and shields), chicken bonuses, bumpers and the reflector, and the towers and hazards (targeting, alert, kill credit, respawn, solidity, lasers and walls, plasma, placement on every arena, how the computer tanks dodge and lay siege), the tank abilities (overheating, nitro, jumping over walls and never into a fence, what a tank in the air is spared) and the arena extras (teleporters, recall pads, fuel tanks that blow up in a chain, how the computer tanks use them, placement that never cuts a route).
 
 `.github/workflows/pages.yml` tests, builds and publishes the game to GitHub Pages on every push to `main`, like Turbo Mayhem.

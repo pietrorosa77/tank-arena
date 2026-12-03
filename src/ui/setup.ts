@@ -264,6 +264,24 @@ export function setupScreen(app: AppApi, humans?: number): Screen {
     },
     (cell) => cell.append(prefs.hazards ? 'ON (lasers, plasma, cannons)' : 'OFF (a clear field)'),
   );
+  const extras = optionRow(
+    'Arena extras',
+    () => {
+      prefs.extras = !prefs.extras;
+      save();
+      app.sfx('move');
+    },
+    (cell) => cell.append(prefs.extras ? 'ON (teleporters, fuel tanks)' : 'OFF (nothing else about)'),
+  );
+  const abilities = optionRow(
+    'Tank abilities',
+    () => {
+      prefs.abilities = !prefs.abilities;
+      save();
+      app.sfx('move');
+    },
+    (cell) => cell.append(prefs.abilities ? 'ON (jump, nitro, overheating)' : 'OFF (plain tanks)'),
+  );
   const night = optionRow(
     'Time of day',
     () => {
@@ -285,6 +303,8 @@ export function setupScreen(app: AppApi, humans?: number): Screen {
         lives: prefs.lives,
         defences: prefs.defences,
         hazards: prefs.hazards,
+        extras: prefs.extras,
+        abilities: prefs.abilities,
       },
       active().map((p) => ({ controls: p.controls, aim: p.aim })),
     );
@@ -316,6 +336,8 @@ export function setupScreen(app: AppApi, humans?: number): Screen {
         lives.row,
         defences.row,
         hazards.row,
+        extras.row,
+        abilities.row,
         night.row,
       ),
     ),

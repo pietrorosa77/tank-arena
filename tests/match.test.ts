@@ -12,6 +12,8 @@ const setup = (over: Partial<MatchSetup> = {}): MatchSetup => ({
   // The classic rules: these tests are about flags without fences and shields (tests/defences.test.ts has those).
   defences: false,
   hazards: false,
+  extras: false,
+  abilities: false,
   ...over,
 });
 
@@ -173,12 +175,12 @@ describe('match rules', () => {
 });
 
 describe('computer tanks', () => {
-  it('fight it out to a winner on every arena, among the towers and hazards', () => {
+  it('fight it out to a winner on every arena, among the towers, hazards, pads, fuel tanks and with every ability', () => {
     const summary: string[] = [];
     let kills = 0;
     for (const [i, preset] of [...ARENA_PRESETS.map((p) => p.id), 'random'].entries()) {
       for (const count of [2, 4, 6]) {
-        const m = new Match(setup({ seed: 50 + i * 7 + count, arena: preset, count, players: [], difficulty: 2, defences: true, hazards: true, lives: 2 }));
+        const m = new Match(setup({ seed: 50 + i * 7 + count, arena: preset, count, players: [], difficulty: 2, defences: true, hazards: true, extras: true, abilities: true, lives: 2 }));
         while (!m.over && m.time < MATCH_TIME_LIMIT + 1) {
           m.step(STEP);
           m.drainEvents();

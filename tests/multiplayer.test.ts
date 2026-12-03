@@ -16,6 +16,8 @@ const versus = (over: Partial<MatchSetup> = {}): MatchSetup => ({
   ],
   difficulty: 1,
   lives: 1,
+  extras: false,
+  abilities: false,
   ...over,
 });
 

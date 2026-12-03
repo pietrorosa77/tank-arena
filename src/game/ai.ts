@@ -3,11 +3,12 @@ import { Rng } from '../core/rng';
 import { blocksShot, clearPath, CRATE, findPath, lineOfSight, TILE, tileAt } from './arena';
 import { FLAG_LOCK_TIME, WEAPONS, type WeaponId } from './data';
 import type { Generator, KeyCache } from './defences';
+import { FUEL, type FuelTank, type Pad } from './extras';
 import type { Turret } from './hazards';
 import type { Match } from './match';
-import { steerTo, type Tank } from './tank';
+import { HEAT_RESUME, steerTo, type Tank } from './tank';
 
-type GoalKind = 'home' | 'chase' | 'return' | 'pickup' | 'flag' | 'task' | 'hunt' | 'defend' | 'roam';
+type GoalKind = 'home' | 'chase' | 'return' | 'pickup' | 'recall' | 'flag' | 'task' | 'hunt' | 'defend' | 'roam';
 
 type Objective = { kind: 'cache'; target: KeyCache } | { kind: 'generator'; target: Generator; team: number } | { kind: 'turret'; target: Turret };
 
@@ -15,6 +16,14 @@ type Objective = { kind: 'cache'; target: KeyCache } | { kind: 'generator'; targ
 const OBJECTIVE_RANGE = 440;
 /** Where to stand to shoot a turret: the cannon still hits from here, and a base's towers (360) cannot hit back. */
 const SIEGE_RANGE = 400;
+/** A bot holds its fire when its guns are this hot (unless the kill is near), and goes on when they have cooled to this. */
+const HEAT_HOLD = 0.86;
+const HEAT_GO = HEAT_RESUME + 0.15;
+/** A bot only shoots a fuel tank from this far outside its blast, and no farther than this. */
+const FUEL_SAFE = FUEL.blast + 50;
+const FUEL_RANGE = 520;
+/** A bot takes a teleporter only when it saves at least this much driving. */
+const PAD_GAIN = 450;
 
 /** How each difficulty plays: aiming error (rad), reaction time (s), how much it leads a moving target, thinking interval (s). */
 const SKILL = [
@@ -53,12 +62,29 @@ export class TankAI {
   private objective: Objective | null = null;
   /** Crates (by tile) that had no route to them, until when the bot does not try them again. */
   private unreachable = new Map<number, number>();
+  /** The guns are cooling after getting too hot: no shooting until they are down to HEAT_GO. */
+  private cooling = false;
+  /** Seconds to the next look for a shell to jump over, and for a fuel tank to shoot. */
+  private dodgeT = 0;
+  private fuelT = 0;
+  private fuelAim: FuelTank | null = null;
+  /** The teleporter it is driving to, as a shortcut to where it is going, and until when it does not try again after finding no way to one. */
+  private via: Pad | null = null;
+  private viaBanUntil = 0;
 
   constructor(tankId: number, seed: number) {
     this.tankId = tankId;
     this.rng = new Rng(seed);
     this.aggression = this.rng.range(0.35, 0.85);
     this.curiosity = this.rng.range(0.4, 0.75);
+  }
+
+  /** The tank was moved (teleported): the route it had is no good, so it plans a new one at once. */
+  reset(): void {
+    this.path = [];
+    this.pathT = 0;
+    this.thinkT = 0;
+    this.via = null;
   }
 
   update(m: Match, t: Tank, dt: number): void {
@@ -84,6 +110,8 @@ export class TankAI {
 
     // A laser beam coming over us, or a plasma orb coming down, comes before everything: get out of the way.
     const flee = m.hazardEscape(t);
+    const c = t.control;
+    c.nitro = false;
     const objective = this.objective;
     if (flee === null && objective && this.objectiveAvailable(m, objective) && this.canShootObjective(m, t, objective.target, objective.kind === 'cache' ? objective.target.tile : undefined)) {
       this.shootObjective(t, objective.target);
@@ -93,7 +121,12 @@ export class TankAI {
     const target = this.pickTarget(m, t);
     if (flee !== null) steerTo(t, flee, 1, true);
     else this.drive(m, t, target, dt);
-    this.aimAndFire(m, t, target);
+    if (m.abilities) {
+      this.useNitro(t, flee !== null, target);
+      this.useJump(m, t, flee, dt);
+    }
+    // A fuel tank beside an enemy, and well away from us: a shot sets it off.
+    this.aimAndFire(m, t, target, flee === null ? this.fuelShot(m, t, dt) : null);
   }
 
   // -------------------------------------------------------------------------------------------------------------------
@@ -173,9 +206,12 @@ export class TankAI {
     const handy = m.pickups.find((p) => near(p) < 150 && this.wants(t, p.kind, p.weapon));
     if (handy) return set('pickup', handy);
 
-    // 4. Badly hurt: look for a repair kit.
+    // 4. Badly hurt: a repair kit, or (when nobody is on our tail, as the pad takes a moment) a recall pad that sends us home.
     if (t.armour < t.maxArmour * 0.4) {
       const kit = nearest(m.pickups.filter((p) => p.kind === 'repair' || p.kind === 'shield'), t, 800);
+      const pad = t.armour < t.maxArmour * 0.35 && t.recallCd <= 0 ? nearest(m.pads.filter((p) => p.kind === 'home'), t, 750) : null;
+      const quiet = pad && !enemies.some((o) => near(o) < 150 || Math.hypot(o.x - pad.x, o.y - pad.y) < 200);
+      if (pad && quiet && (!kit || near(pad) <= near(kit))) return set('recall', pad);
       if (kit) return set('pickup', kit);
     }
 
@@ -296,7 +332,9 @@ export class TankAI {
         const bias = clamp((d - want) / want, -1, 1) * 0.9;
         const ang = toward + this.strafe * (Math.PI / 2 - bias);
         const ahead = 70;
-        if (!clearPath(m.arena, t.x, t.y, t.x + Math.cos(ang) * ahead, t.y + Math.sin(ang) * ahead, t.radius * 0.9) || m.deadlyAt(t.id, t.x + Math.cos(ang) * ahead, t.y + Math.sin(ang) * ahead, t.radius + 8)) {
+        const ax = t.x + Math.cos(ang) * ahead;
+        const ay = t.y + Math.sin(ang) * ahead;
+        if (!clearPath(m.arena, t.x, t.y, ax, ay, t.radius * 0.9) || m.deadlyAt(t.id, ax, ay, t.radius + 8) || m.padAt(ax, ay)) {
           this.strafe = this.strafe === 1 ? -1 : 1;
         }
         steerTo(t, ang, 0.85, true);
@@ -315,7 +353,19 @@ export class TankAI {
     if (this.pathT <= 0 || moved > TILE * 2) {
       this.pathT = this.rng.range(0.8, 1.4);
       this.pathGoal = { x: this.goal.x, y: this.goal.y };
-      const route = findPath(m.arena, t, reachable(m, t, this.goal), m.dangerMap(t));
+      const danger = m.dangerMap(t);
+      const tileOf = (p: Vec2) => Math.floor(p.y / TILE) * m.arena.cols + Math.floor(p.x / TILE);
+      // The pads are kept off, except the recall pad it is going to, and the teleporter it takes as a shortcut.
+      if (this.goalKind === 'recall') danger[tileOf(this.goal)] = 0;
+      this.via = this.goalKind === 'recall' || m.time < this.viaBanUntil ? null : this.padVia(m, t, this.goal);
+      if (this.via) danger[tileOf(this.via)] = 0;
+      const route = findPath(m.arena, t, reachable(m, t, this.via ?? this.goal), danger);
+      if (!route && this.via) {
+        // No way to that teleporter: forget the shortcut for a while, and plan the long way round.
+        this.viaBanUntil = m.time + 20;
+        this.via = null;
+        this.pathT = 0;
+      }
       if (!route && this.objective?.kind === 'cache') {
         // A crate that cannot be reached is not worth waiting for: look at it again later, and search another one now.
         this.unreachable.set(this.objective.target.tile, m.time + 30);
@@ -410,6 +460,27 @@ export class TankAI {
     return { x: u.x + Math.cos(angle) * dist, y: u.y + Math.sin(angle) * dist };
   }
 
+  /**
+   * A teleporter whose twin is much nearer to where the tank is going, for a goal that stays put (not a tank to hunt): worth driving to.
+   * It has to save PAD_GAIN, which also means a tank never goes back and forth between the two ends.
+   */
+  private padVia(m: Match, t: Tank, goal: Vec2): Pad | null {
+    if (t.padLock || !m.pads.length || this.goalKind === 'hunt' || this.goalKind === 'defend' || this.goalKind === 'chase') return null;
+    let best: Pad | null = null;
+    let bestCost = Math.hypot(goal.x - t.x, goal.y - t.y) - PAD_GAIN;
+    for (const p of m.pads) {
+      if (p.kind !== 'link') continue;
+      const twin = m.pads[p.twin]!;
+      // The drive to the pad counts a little extra, as it is hardly ever a straight line.
+      const cost = Math.hypot(p.x - t.x, p.y - t.y) * 1.25 + Math.hypot(twin.x - goal.x, twin.y - goal.y);
+      if (cost < bestCost) {
+        best = p;
+        bestCost = cost;
+      }
+    }
+    return best;
+  }
+
   private canShootObjective(m: Match, t: Tank, target: Vec2, crate?: number): boolean {
     const d = Math.hypot(target.x - t.x, target.y - t.y);
     return d >= t.muzzleDistance && d <= OBJECTIVE_RANGE && m.clearProjectileLane(t, target, crate);
@@ -423,7 +494,105 @@ export class TankAI {
     c.turn = 0;
     c.selectWeapon = 'cannon';
     c.aim = aim;
-    c.fire = t.speed < 8 && Math.abs(wrapAngle(t.turret - aim)) < 0.01;
+    c.fire = t.speed < 8 && Math.abs(wrapAngle(t.turret - aim)) < 0.01 && this.gunsReady(t, null);
+  }
+
+  /** Fires in bursts: the guns are held when they are nearly overheated (so that they never jam in the middle of a fight), unless the kill is near. */
+  private gunsReady(t: Tank, target: Tank | null): boolean {
+    if (t.overheated) return false;
+    if (this.cooling) {
+      if (t.heat > HEAT_GO) return false;
+      this.cooling = false;
+    }
+    if (t.heat >= HEAT_HOLD && !(target && target.armour <= WEAPONS[t.weapon].damage * 1.5)) {
+      this.cooling = true;
+      return false;
+    }
+    return true;
+  }
+
+  /** Nitro for a run: away from a laser, home with a flag, after a flag thief, hurt and heading for help, or a long way to go with nobody to shoot. Never in a fight. */
+  private useNitro(t: Tank, fleeing: boolean, target: Tank | null): void {
+    const c = t.control;
+    if (t.nitro < 0.25 || t.nitroLocked || Math.abs(c.throttle) < 0.85 || Math.abs(c.turn) > 0.35) return;
+    const far = this.goal ? Math.hypot(this.goal.x - t.x, this.goal.y - t.y) > 520 : false;
+    c.nitro =
+      fleeing ||
+      t.carrying >= 0 ||
+      this.goalKind === 'chase' ||
+      (t.armour < t.maxArmour * 0.4 && (this.goalKind === 'pickup' || this.goalKind === 'recall')) ||
+      (!target && far && t.nitro > 0.7);
+  }
+
+  /**
+   * A jump is for getting out of trouble: out of a laser beam or a plasma blast that is on the tank, over whatever it is stuck against,
+   * or (the best drivers only, once they are hurt) over a shell that is about to hit. Rookies do not jump.
+   */
+  private useJump(m: Match, t: Tank, flee: number | null, dt: number): void {
+    const c = t.control;
+    this.dodgeT -= dt;
+    if (t.difficulty < 1 || t.jumpCd > 0 || t.air > 0) return;
+    const dir = c.throttle < -0.3 ? t.angle + Math.PI : t.angle;
+    if (flee !== null) {
+      if (m.hazardImminent(t) && Math.abs(wrapAngle(flee - dir)) < 0.6) c.jump = true;
+      return;
+    }
+    if (t.stuckT > 1.2) {
+      c.jump = true;
+      return;
+    }
+    if (t.difficulty >= 2 && t.armour < t.maxArmour * 0.75 && this.dodgeT <= 0) {
+      this.dodgeT = 0.2;
+      if (this.shellComing(m, t) && this.rng.chance(0.75)) c.jump = true;
+    }
+  }
+
+  /** Whether a heavy shell is on course to hit this tank within the next moments. */
+  private shellComing(m: Match, t: Tank): boolean {
+    for (const p of m.projectiles) {
+      if (p.owner === t.id || p.weapon === 'mortar' || p.weapon === 'flamer' || p.damage < 12) continue;
+      const rx = t.x - p.x;
+      const ry = t.y - p.y;
+      const speed2 = p.vx * p.vx + p.vy * p.vy;
+      if (speed2 < 1) continue;
+      const tca = (rx * p.vx + ry * p.vy) / speed2;
+      if (tca < 0.05 || tca > 0.3) continue;
+      const cx = rx - p.vx * tca;
+      const cy = ry - p.vy * tca;
+      if (cx * cx + cy * cy < (t.radius + 5) ** 2) return true;
+    }
+    return false;
+  }
+
+  /**
+   * A fuel tank worth shooting: well away from us (outside its blast), in range, with a clear shot, and with enemies in its blast
+   * (more of them, nearer, and a flag carrier, are worth more). Looked for a few times a second.
+   */
+  private fuelShot(m: Match, t: Tank, dt: number): FuelTank | null {
+    this.fuelT -= dt;
+    if (this.fuelT > 0) return this.fuelAim?.alive && this.fuelAim.fuse < 0 ? this.fuelAim : null;
+    this.fuelT = 0.2;
+    const before = this.fuelAim;
+    this.fuelAim = null;
+    let bestValue = 0;
+    for (const f of m.fuelTanks) {
+      if (!f.alive || f.fuse >= 0) continue;
+      const d = Math.hypot(f.x - t.x, f.y - t.y);
+      if (d < FUEL_SAFE || d > FUEL_RANGE) continue;
+      let value = 0;
+      for (const o of m.tanks) {
+        if (!o.alive || o.id === t.id || o.air > 0) continue;
+        const od = Math.hypot(o.x - f.x, o.y - f.y);
+        if (od < FUEL.blast - 8) value += 1 + (1 - od / FUEL.blast) + (o.carrying >= 0 ? 1 : 0);
+      }
+      if (value > bestValue && m.clearProjectileLane(t, f)) {
+        bestValue = value;
+        this.fuelAim = f;
+      }
+    }
+    // A new find is looked at for a moment before the trigger is pulled, as with any new target.
+    if (this.fuelAim && this.fuelAim !== before) this.reactT = Math.max(this.reactT, SKILL[t.difficulty].react * this.rng.range(0.7, 1.3));
+    return this.fuelAim;
   }
 
   private chooseWeapon(m: Match, t: Tank, target: Tank, d: number, los: boolean): WeaponId {
@@ -441,7 +610,7 @@ export class TankAI {
     return 'cannon';
   }
 
-  private aimAndFire(m: Match, t: Tank, target: Tank | null): void {
+  private aimAndFire(m: Match, t: Tank, target: Tank | null, barrel: FuelTank | null = null): void {
     const c = t.control;
     const skill = SKILL[t.difficulty];
     c.fire = false;
@@ -456,6 +625,16 @@ export class TankAI {
         c.fire = Math.abs(wrapAngle(t.turret - t.angle)) < 0.2;
         return;
       }
+    }
+
+    // A fuel tank that will take enemies with it: the cannon, as soon as the turret is on it.
+    if (barrel) {
+      const aim = Math.atan2(barrel.y - t.y, barrel.x - t.x);
+      c.selectWeapon = 'cannon';
+      c.aim = aim;
+      c.aimDist = Math.hypot(barrel.x - t.x, barrel.y - t.y);
+      c.fire = this.reactT <= 0 && Math.abs(wrapAngle(t.turret - aim)) < 0.05 && this.gunsReady(t, null);
+      return;
     }
 
     // Leave mines behind when someone is on our tail, or when running home with a flag.
@@ -507,7 +686,7 @@ export class TankAI {
     const muzzleX = t.x + Math.cos(t.turret) * (t.radius + 14);
     const muzzleY = t.y + Math.sin(t.turret) * (t.radius + 14);
     const clear = t.weapon === 'mortar' || !blocksShot(tileAt(m.arena, muzzleX, muzzleY));
-    c.fire = aimed && clear && d < range && (los || t.weapon === 'mortar');
+    c.fire = aimed && clear && d < range && (los || t.weapon === 'mortar') && this.gunsReady(t, target);
   }
 }
 

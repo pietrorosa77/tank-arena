@@ -32,6 +32,10 @@ export interface SetupPrefs {
   defences: boolean;
   /** Lasers, plasma launchers and cannons in the arena that fire at everybody. */
   hazards: boolean;
+  /** Teleporters, recall pads and fuel tanks in the arena. */
+  extras: boolean;
+  /** Jump, nitro and the overheating of the guns. */
+  abilities: boolean;
   /** Always four, so that a second player keeps their choices while the game is played alone. */
   players: PlayerPrefs[];
 }
@@ -62,7 +66,7 @@ export const defaultSettings = (): Settings => ({
   night: false,
   rumble: true,
   view: 'wide',
-  setup: { humans: 1, count: 4, arena: 'random', difficulty: 1, lives: 3, defences: true, hazards: true, players: [0, 1, 2, 3].map(defaultPlayer) },
+  setup: { humans: 1, count: 4, arena: 'random', difficulty: 1, lives: 3, defences: true, hazards: true, extras: true, abilities: true, players: [0, 1, 2, 3].map(defaultPlayer) },
 });
 
 /** Reads the settings, mending anything missing or out of range. Settings saved before there were several players are kept. */
@@ -103,6 +107,8 @@ export function loadSettings(storage: Pick<Storage, 'getItem'> | null): Settings
         lives: inRange(su.lives, 2, 5) ? su.lives! : d.setup.lives,
         defences: typeof su.defences === 'boolean' ? su.defences : d.setup.defences,
         hazards: typeof su.hazards === 'boolean' ? su.hazards : d.setup.hazards,
+        extras: typeof su.extras === 'boolean' ? su.extras : d.setup.extras,
+        abilities: typeof su.abilities === 'boolean' ? su.abilities : d.setup.abilities,
         players,
       },
     };

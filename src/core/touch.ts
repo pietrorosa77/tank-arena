@@ -1,6 +1,7 @@
 /**
  * Twin-stick touch controls: the left half of the screen drives (the tank heads where the thumb points), the right half aims
- * the turret and fires while the thumb is pushed out. A tap on the weapon button cycles weapons.
+ * the turret and fires while the thumb is pushed out. A tap on the weapon button cycles weapons, a tap on JUMP jumps, and
+ * NITRO burns nitro while it is held.
  */
 export interface Stick {
   id: number;
@@ -13,6 +14,12 @@ export interface Stick {
 
 export const STICK_RADIUS = 60;
 
+export interface TouchButton {
+  x: number;
+  y: number;
+  r: number;
+}
+
 export class TouchControls {
   move: Stick | null = null;
   aim: Stick | null = null;
@@ -20,6 +27,9 @@ export class TouchControls {
   active = false;
   private weaponTaps = 0;
   private pauseTaps = 0;
+  private jumpTaps = 0;
+  /** The finger holding the nitro button, or -1. */
+  private nitroId = -1;
   enabled = false;
 
   constructor(private el: HTMLElement) {
@@ -31,12 +41,26 @@ export class TouchControls {
   }
 
   /** The weapon button, in CSS px (bottom right, above the aiming stick's area). */
-  weaponButton(w: number, h: number): { x: number; y: number; r: number } {
+  weaponButton(w: number, h: number): TouchButton {
     return { x: w - 46, y: h * 0.52, r: 30 };
   }
 
-  pauseButton(w: number): { x: number; y: number; r: number } {
+  /** The jump button, above the weapon button, and the nitro button, to the left of it (clear of the minimap below). */
+  jumpButton(w: number, h: number): TouchButton {
+    return { x: w - 46, y: h * 0.52 - 70, r: 28 };
+  }
+
+  nitroButton(w: number, h: number): TouchButton {
+    return { x: w - 116, y: h * 0.52, r: 28 };
+  }
+
+  pauseButton(w: number): TouchButton {
     return { x: w / 2, y: 30, r: 22 };
+  }
+
+  /** Whether the nitro button is being held. */
+  get nitroHeld(): boolean {
+    return this.nitroId >= 0;
   }
 
   private start(e: TouchEvent): void {
@@ -47,13 +71,20 @@ export class TouchControls {
     for (const t of Array.from(e.changedTouches)) {
       const x = t.clientX - rect.left;
       const y = t.clientY - rect.top;
-      const wb = this.weaponButton(rect.width, rect.height);
-      if (Math.hypot(x - wb.x, y - wb.y) < wb.r + 10) {
+      const on = (b: TouchButton) => Math.hypot(x - b.x, y - b.y) < b.r + 10;
+      if (on(this.weaponButton(rect.width, rect.height))) {
         this.weaponTaps++;
         continue;
       }
-      const pb = this.pauseButton(rect.width);
-      if (Math.hypot(x - pb.x, y - pb.y) < pb.r + 10) {
+      if (on(this.jumpButton(rect.width, rect.height))) {
+        this.jumpTaps++;
+        continue;
+      }
+      if (on(this.nitroButton(rect.width, rect.height))) {
+        this.nitroId = t.identifier;
+        continue;
+      }
+      if (on(this.pauseButton(rect.width))) {
         this.pauseTaps++;
         continue;
       }
@@ -88,6 +119,7 @@ export class TouchControls {
     for (const t of Array.from(e.changedTouches)) {
       if (this.move?.id === t.identifier) this.move = null;
       if (this.aim?.id === t.identifier) this.aim = null;
+      if (this.nitroId === t.identifier) this.nitroId = -1;
     }
   }
 
@@ -113,10 +145,18 @@ export class TouchControls {
     return n;
   }
 
+  takeJumpTaps(): number {
+    const n = this.jumpTaps;
+    this.jumpTaps = 0;
+    return n;
+  }
+
   reset(): void {
     this.move = null;
     this.aim = null;
     this.weaponTaps = 0;
     this.pauseTaps = 0;
+    this.jumpTaps = 0;
+    this.nitroId = -1;
   }
 }

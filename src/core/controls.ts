@@ -25,16 +25,19 @@ export interface KeySet {
   /** Turning the turret by hand in Manual mode. */
   turretL: string[];
   turretR: string[];
+  /** A jump (a press), and nitro (held). */
+  jump: string[];
+  nitro: string[];
 }
 
 export const KEYSETS: Record<KeyScheme, KeySet> = {
-  wasd: { up: ['KeyW'], down: ['KeyS'], left: ['KeyA'], right: ['KeyD'], fire: ['Space'], prev: ['KeyQ'], next: ['KeyE'], turretL: ['KeyZ'], turretR: ['KeyC'] },
-  arrows: { up: ['ArrowUp'], down: ['ArrowDown'], left: ['ArrowLeft'], right: ['ArrowRight'], fire: ['Enter', 'ShiftRight'], prev: ['Comma'], next: ['Period'], turretL: ['Semicolon'], turretR: ['Quote'] },
-  ijkl: { up: ['KeyI'], down: ['KeyK'], left: ['KeyJ'], right: ['KeyL'], fire: ['KeyH'], prev: ['KeyU'], next: ['KeyO'], turretL: ['KeyY'], turretR: ['KeyN'] },
-  numpad: { up: ['Numpad8'], down: ['Numpad5'], left: ['Numpad4'], right: ['Numpad6'], fire: ['Numpad0'], prev: ['Numpad7'], next: ['Numpad9'], turretL: ['Numpad1'], turretR: ['Numpad3'] },
+  wasd: { up: ['KeyW'], down: ['KeyS'], left: ['KeyA'], right: ['KeyD'], fire: ['Space'], prev: ['KeyQ'], next: ['KeyE'], turretL: ['KeyZ'], turretR: ['KeyC'], jump: ['KeyX'], nitro: ['ShiftLeft'] },
+  arrows: { up: ['ArrowUp'], down: ['ArrowDown'], left: ['ArrowLeft'], right: ['ArrowRight'], fire: ['Enter', 'ShiftRight'], prev: ['Comma'], next: ['Period'], turretL: ['Semicolon'], turretR: ['Quote'], jump: ['Backslash'], nitro: ['Slash'] },
+  ijkl: { up: ['KeyI'], down: ['KeyK'], left: ['KeyJ'], right: ['KeyL'], fire: ['KeyH'], prev: ['KeyU'], next: ['KeyO'], turretL: ['KeyY'], turretR: ['KeyN'], jump: ['KeyG'], nitro: ['KeyB'] },
+  numpad: { up: ['Numpad8'], down: ['Numpad5'], left: ['Numpad4'], right: ['Numpad6'], fire: ['Numpad0'], prev: ['Numpad7'], next: ['Numpad9'], turretL: ['Numpad1'], turretR: ['Numpad3'], jump: ['Numpad2'], nitro: ['NumpadDecimal'] },
 };
 
-/** A player alone has the keys of the first two sets together. */
+/** A player alone has the keys of the first two sets together (and the right mouse button jumps). */
 export const SOLO_KEYS: KeySet = {
   up: ['KeyW', 'ArrowUp'],
   down: ['KeyS', 'ArrowDown'],
@@ -45,7 +48,12 @@ export const SOLO_KEYS: KeySet = {
   next: ['KeyE', 'Period'],
   turretL: ['KeyZ', 'Semicolon'],
   turretR: ['KeyC', 'Quote'],
+  jump: ['KeyX', 'Backslash'],
+  nitro: ['ShiftLeft', 'Slash'],
 };
+
+/** What the input reports for a press of the right mouse button, among the key presses. */
+export const MOUSE_JUMP = 'MouseRight';
 
 export function isPadScheme(s: Scheme): s is 'pad1' | 'pad2' | 'pad3' | 'pad4' {
   return s.startsWith('pad');
@@ -91,8 +99,8 @@ export function keysOf(s: Scheme): KeySet | null {
 /** How a key code is written on the screen. */
 export function keyName(code: string): string {
   const named: Record<string, string> = {
-    ArrowUp: '↑', ArrowDown: '↓', ArrowLeft: '←', ArrowRight: '→', Space: 'SPACE', Enter: 'ENTER', ShiftRight: 'R-SHIFT',
-    Comma: ',', Period: '.', Semicolon: ';', Quote: `'`,
+    ArrowUp: '↑', ArrowDown: '↓', ArrowLeft: '←', ArrowRight: '→', Space: 'SPACE', Enter: 'ENTER', ShiftRight: 'R-SHIFT', ShiftLeft: 'L-SHIFT',
+    Comma: ',', Period: '.', Semicolon: ';', Quote: `'`, Slash: '/', Backslash: '\\', NumpadDecimal: 'NUM .',
   };
   if (named[code]) return named[code]!;
   const m = /^(Key|Digit|Numpad)(.+)$/.exec(code);
@@ -107,9 +115,11 @@ export function controlsHelp(s: Scheme): [string, string][] {
   if (isPadScheme(s)) {
     return [
       ['Drive', 'Left stick (the tank heads where you push), or the d-pad'],
-      ['Fire', 'RT, LT or A'],
+      ['Fire', 'RT or A'],
       ['Weapons', 'LB / RB (or X / Y)'],
       ['Aim (Manual)', 'Right stick'],
+      ['Jump', 'B'],
+      ['Nitro (hold)', 'LT'],
       ['Pause', 'START'],
     ];
   }
@@ -119,6 +129,8 @@ export function controlsHelp(s: Scheme): [string, string][] {
       ['Fire', 'SPACE, ENTER or left click'],
       ['Weapons', 'Q / E, the mouse wheel, or 1 … 0'],
       ['Aim (Manual)', 'Mouse, or Z / C'],
+      ['Jump', 'X, right click or \\'],
+      ['Nitro (hold)', 'L-SHIFT or /'],
       ['Pause', 'ESC or P  ·  M: sound'],
     ];
   }
@@ -128,6 +140,8 @@ export function controlsHelp(s: Scheme): [string, string][] {
     ['Fire', both(k.fire)],
     ['Weapons', `${keyName(k.prev[0]!)} / ${keyName(k.next[0]!)}`],
     ['Aim (Manual)', `${keyName(k.turretL[0]!)} / ${keyName(k.turretR[0]!)}`],
+    ['Jump', both(k.jump)],
+    ['Nitro (hold)', both(k.nitro)],
     ['Pause', 'ESC'],
   ];
 }

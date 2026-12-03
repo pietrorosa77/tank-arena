@@ -17,6 +17,8 @@ const idle = (over: Partial<MatchSetup> = {}): Match =>
     lives: 3,
     towers: false,
     hazards: false,
+    extras: false,
+    abilities: false,
     ...over,
   });
 

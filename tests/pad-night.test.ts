@@ -28,6 +28,15 @@ describe('game pad', () => {
     expect(readPad(pad({ mapping: '' }))).toBeNull();
   });
 
+  it('burns nitro with the left trigger (which no longer fires) and jumps with B, as a press', () => {
+    expect(readPad(pad({ down: [BUTTON.lt] }))).toMatchObject({ nitro: true, fire: false });
+    expect(readPad(pad())!.nitro).toBe(false);
+    const input = new PadInput(() => [pad({ down: [BUTTON.b] })]);
+    // B jumps in battle and goes back in a menu: the same press, read by whichever is on screen.
+    expect(input.poll(0).map((e) => e.press).sort()).toEqual(['back', 'jump']);
+    expect(input.poll(50)).toEqual([]);
+  });
+
   it('turns button downs into presses once, and repeats a held menu direction', () => {
     let current = [pad({ down: [BUTTON.rb] })];
     const input = new PadInput(() => current);
@@ -124,5 +133,17 @@ describe('settings', () => {
     const broken = loadSettings({ getItem: () => JSON.stringify({ view: 'huge', setup: { hazards: 'yes' } }) });
     expect(broken.view).toBe('wide');
     expect(broken.setup.hazards).toBe(true);
+  });
+
+  it('has the arena extras and the tank abilities on by default, keeps what was saved, and mends what is not valid', () => {
+    const d = loadSettings(null);
+    expect(d.setup.extras).toBe(true);
+    expect(d.setup.abilities).toBe(true);
+    const saved = loadSettings({ getItem: () => JSON.stringify({ setup: { extras: false, abilities: false } }) });
+    expect(saved.setup.extras).toBe(false);
+    expect(saved.setup.abilities).toBe(false);
+    const broken = loadSettings({ getItem: () => JSON.stringify({ setup: { extras: 1, abilities: 'no' } }) });
+    expect(broken.setup.extras).toBe(true);
+    expect(broken.setup.abilities).toBe(true);
   });
 });

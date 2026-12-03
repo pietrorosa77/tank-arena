@@ -17,22 +17,31 @@ export interface TankLook {
   damage?: number;
   /** Places the scars differently on every tank. */
   seed?: number;
+  /** 0 (on the ground) to 1 (top of a jump): the tank is drawn higher and bigger, with its shadow left behind. */
+  lift?: number;
+  /** 0 (cold) to 1 (overheated): the barrels glow. */
+  heat?: number;
 }
 
 /** Draws a tank centred on (x, y), facing `look.angle`, its turret at `look.turret`. */
 export function drawTank(ctx: CanvasRenderingContext2D, look: TankLook, x: number, y: number, time: number): void {
   const r = look.radius;
+  const lift = look.lift ?? 0;
   ctx.save();
   ctx.translate(x, y);
 
-  // Shadow.
+  // Shadow: it stays on the ground, and slides away from the tank the higher it goes.
   ctx.save();
   ctx.rotate(look.angle);
-  ctx.fillStyle = 'rgba(0,0,0,0.3)';
+  ctx.fillStyle = `rgba(0,0,0,${0.3 + lift * 0.1})`;
   ctx.beginPath();
-  ctx.roundRect(-r * 1.15 + 4, -r * 0.95 + 5, r * 2.3, r * 1.9, r * 0.3);
+  ctx.roundRect(-r * 1.15 + 4 + lift * 8, -r * 0.95 + 5 + lift * 18, r * 2.3, r * 1.9, r * 0.3);
   ctx.fill();
   ctx.restore();
+  if (lift > 0) {
+    ctx.translate(0, -lift * 22);
+    ctx.scale(1 + lift * 0.3, 1 + lift * 0.3);
+  }
 
   const damage = look.damage ?? 0;
   const seed = look.seed ?? 0;
@@ -96,6 +105,13 @@ function barrel(ctx: CanvasRenderingContext2D, look: TankLook, from: number, len
   ctx.fillRect(from - back, y - w / 2, len, w);
   ctx.fillStyle = shade(look.color, -0.35);
   ctx.fillRect(from - back + 1, y - w / 2 + 1, len - 2, w - 2);
+  // Hot guns glow red from the muzzle back.
+  const heat = look.heat ?? 0;
+  if (heat > 0.3) {
+    const k = Math.min(1, (heat - 0.3) / 0.7);
+    ctx.fillStyle = `rgba(255,${Math.round(150 - 110 * k)},40,${0.35 + 0.55 * k})`;
+    ctx.fillRect(from - back + 1 + len * (1 - k) * 0.6, y - w / 2 + 1, (len - 2) * (0.4 + 0.6 * k), w - 2);
+  }
   // The muzzle carries the colour of the weapon in use.
   ctx.fillStyle = WEAPONS[look.weapon].color;
   ctx.fillRect(from - back + len - 4, y - w / 2 - 1, 4, w + 2);

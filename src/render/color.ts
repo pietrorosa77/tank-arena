@@ -27,3 +27,10 @@ export function healthColor(f: number): string {
   if (f > 0.3) return '#ffd23f';
   return '#ff4d4d';
 }
+
+/** Yellow to orange to red as the guns heat up (a fraction from 0 to 1). */
+export function heatColor(f: number): string {
+  if (f < 0.5) return '#ffd23f';
+  if (f < 0.8) return '#ff9a2b';
+  return '#ff4030';
+}

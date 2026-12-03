@@ -4,16 +4,18 @@ import type { ViewRange } from '../core/storage';
 import type { TouchControls } from '../core/touch';
 import { LIQUID, TILE } from '../game/arena';
 import { PICKUP_INFO, WEAPONS, type WeaponId } from '../game/data';
+import { FUEL, FUEL_COLOR } from '../game/extras';
 import { PLASMA_COLOR, PLASMA_SPLASH } from '../game/hazards';
 import type { Match, MatchEvent, Pickup } from '../game/match';
 import type { Tank } from '../game/tank';
 import { ArenaCanvas } from './arenaArt';
-import { healthColor, rgba, shade } from './color';
+import { healthColor, heatColor, rgba, shade } from './color';
 import { Effects } from './effects';
 import { drawPlayerHud, drawSharedHud } from './hud';
 import { splitLayout, viewScale, type Rect } from './layout';
 import { NightLayer } from './night';
 import { drawDefenceLabels, drawDefencesAir, drawDefencesGround, KEY_COLOR } from './defenceArt';
+import { drawExtrasGround, drawExtrasLabels } from './extrasArt';
 import { drawHazardLabels, drawHazardsAir, drawHazardsGround } from './hazardArt';
 import { drawFlag, drawTank } from './tankArt';
 
@@ -87,6 +89,8 @@ export class MatchView {
   time = 0;
   private trackDist = new Map<number, number>();
   private smokeT = 0;
+  /** The tanks whose nitro was burning on the last frame, so that its roar is heard once as it starts. */
+  private nitroWas = new Set<number>();
   shakeOn = true;
   /** How much the camera zooms (below 1 shows more of the arena): the player's View range. */
   zoomFactor = 1;
@@ -148,7 +152,26 @@ export class MatchView {
         if (f < 0.25 && Math.random() < 0.3) this.fx.sparks(t.x + (Math.random() - 0.5) * t.radius, t.y + (Math.random() - 0.5) * t.radius, '#ffcf6b', 2, 120);
         if (t.burnT > 0) this.fx.fire(t.x + (Math.random() - 0.5) * t.radius, t.y + (Math.random() - 0.5) * t.radius, 0, -30);
         if (t.frozenT > 0) this.fx.trail(t.x + (Math.random() - 0.5) * 20, t.y + (Math.random() - 0.5) * 20, '#bfefff');
+        // Hot guns steam from the muzzle, and spit sparks once they are overheated.
+        if (t.heat > 0.7) {
+          const mx = t.x + Math.cos(t.turret) * (t.radius + 10);
+          const my = t.y + Math.sin(t.turret) * (t.radius + 10);
+          this.fx.smoke(mx, my, t.overheated ? 7 : 5, '#d6dde4');
+          if (t.overheated && Math.random() < 0.5) this.fx.sparks(mx, my, '#ff9a4d', 1, 90);
+        }
       }
+      // Nitro: a jet of flame from the back, every frame.
+      if (t.nitroOn) {
+        const ex = t.x - Math.cos(t.angle) * (t.radius + 2);
+        const ey = t.y - Math.sin(t.angle) * (t.radius + 2);
+        for (let k = 0; k < 2; k++) {
+          this.fx.fire(ex + (Math.random() - 0.5) * 6, ey + (Math.random() - 0.5) * 6, -Math.cos(t.angle) * 170, -Math.sin(t.angle) * 170, k ? '#8fdcff' : undefined);
+        }
+        if (!this.nitroWas.has(t.id)) {
+          this.nitroWas.add(t.id);
+          this.sound('nitro', t.x, t.y);
+        }
+      } else this.nitroWas.delete(t.id);
     }
     for (const p of this.match.projectiles) {
       if (p.weapon === 'rockets' && Math.random() < 0.6) this.fx.trail(p.x, p.y, '#bbb');
@@ -301,6 +324,52 @@ export class MatchView {
           this.impact(e.tank, 5);
         }
         break;
+      case 'jump':
+        for (let k = 0; k < 3; k++) this.fx.smoke(e.x + (Math.random() - 0.5) * 14, e.y + (Math.random() - 0.5) * 14, 9, '#b8ae98');
+        this.fx.ring(e.x, e.y, 34, '#e8dfc8');
+        this.sound('jump', e.x, e.y);
+        break;
+      case 'land':
+        for (let k = 0; k < 5; k++) this.fx.smoke(e.x + (Math.random() - 0.5) * 20, e.y + (Math.random() - 0.5) * 20, 10, '#b8ae98');
+        this.fx.ring(e.x, e.y, 52, '#e8dfc8');
+        this.fx.debris(e.x, e.y, '#8d8570', 6);
+        this.sound('land', e.x, e.y);
+        if (this.cams.some((c) => c.focus === e.tank)) this.fx.shake = Math.min(14, this.fx.shake + 2.5);
+        this.impact(e.tank, 2);
+        break;
+      case 'overheat': {
+        const t = m.tanks[e.tank]!;
+        const mx = t.x + Math.cos(t.turret) * (t.radius + 10);
+        const my = t.y + Math.sin(t.turret) * (t.radius + 10);
+        for (let k = 0; k < 8; k++) this.fx.smoke(mx + (Math.random() - 0.5) * 10, my + (Math.random() - 0.5) * 10, 8, '#e4e9ee');
+        this.fx.sparks(mx, my, '#ff9a4d', 8, 160);
+        this.sound('overheat', t.x, t.y);
+        this.impact(e.tank, 1.5);
+        break;
+      }
+      case 'cooled': {
+        const t = m.tanks[e.tank]!;
+        if (t.human) this.audio?.play('cooled');
+        break;
+      }
+      case 'teleport': {
+        const pad = m.pads.find((p) => Math.hypot(p.x - e.x, p.y - e.y) < 40);
+        const color = e.kind === 'link' ? (pad?.color ?? '#9fe8ff') : m.tanks[e.tank]!.color;
+        for (const [x, y] of [[e.x, e.y], [e.tx, e.ty]] as const) {
+          this.fx.ring(x, y, 60, color);
+          this.fx.ring(x, y, 34, '#ffffff');
+          this.fx.sparks(x, y, color, 14, 260);
+          this.sound('teleport', x, y);
+        }
+        break;
+      }
+      case 'fuel':
+        if (e.action === 'boom') {
+          this.fx.debris(e.x, e.y, '#7c2f0d', 12);
+          for (let k = 0; k < 10; k++) this.fx.fire(e.x + (Math.random() - 0.5) * 30, e.y + (Math.random() - 0.5) * 30, (Math.random() - 0.5) * 200, (Math.random() - 0.5) * 200);
+          this.fx.ring(e.x, e.y, FUEL.blast, FUEL_COLOR);
+        } else this.fx.sparks(e.x, e.y, FUEL_COLOR, 6, 120);
+        break;
       case 'fence':
         if (humans.length) this.audio?.play(e.up ? 'back' : 'select');
         break;
@@ -398,6 +467,21 @@ export class MatchView {
         break;
       case 'hazard':
         if (e.tank === me) c.say(e.kind === 'laser' ? 'Burned by a laser: get out of the beam!' : 'Plasma! Get out of the blast!', e.kind === 'laser' ? '#ff6b7b' : '#d9a0ff');
+        break;
+      case 'jumpFailed':
+        if (e.tank === me) c.say('No room to land there!', '#ffb36b');
+        break;
+      case 'overheat':
+        if (e.tank === me) c.say('OVERHEATED! The guns are jammed until they cool', '#ff6b4a');
+        break;
+      case 'cooled':
+        if (e.tank === me) c.say('Guns ready', '#5dff9a');
+        break;
+      case 'teleport':
+        if (e.tank === me && e.kind === 'home') c.say('Recalled to your base!', '#f2f5ff');
+        break;
+      case 'recall':
+        if (e.tank === me) c.say(e.refused === 'flag' ? 'A recall pad cannot take a flag home: this one stays put' : `Recall pad recharging: ${Math.ceil(e.left)}s`, '#ffb36b');
         break;
       case 'generator':
         if (e.by === me) c.say(e.left ? `Generator destroyed: ${e.left} left` : 'Both generators down!', '#6fe6ff');
@@ -497,6 +581,7 @@ export class MatchView {
     this.drawBases(ctx);
     drawDefencesGround(ctx, m, v, this.time);
     drawHazardsGround(ctx, m, v, this.time);
+    drawExtrasGround(ctx, m, v, this.time);
     this.drawMines(ctx, cam.player);
     for (const p of m.pickups) if (inView(p, v)) this.drawPickup(ctx, p);
     this.fx.drawUnder(ctx);
@@ -533,7 +618,26 @@ export class MatchView {
         ctx.arc(t.x - Math.cos(t.angle) * t.radius, t.y - Math.sin(t.angle) * t.radius, t.radius * 0.7, 0, Math.PI * 2);
         ctx.fill();
       }
-      drawTank(ctx, { model: t.model.id, radius: t.radius, color: t.frozenT > 0 ? mixIce(t.color) : t.color, angle: t.angle, turret: t.turret, treadL: t.treadL, treadR: t.treadR, recoil: t.recoil, weapon: t.weapon, flash: clamp(1 - t.hitT * 8, 0, 1), damage: 1 - t.armour / t.maxArmour, seed: t.id * 17 + 3 }, t.x, t.y, this.time);
+      if (t.nitroOn) {
+        // Nitro: a long jet from the back, blue at the nozzle and orange at the tip.
+        const len = 36 + Math.random() * 12;
+        ctx.save();
+        ctx.translate(t.x, t.y);
+        ctx.rotate(t.angle);
+        const jet = ctx.createLinearGradient(-t.radius, 0, -t.radius - len, 0);
+        jet.addColorStop(0, 'rgba(170,230,255,0.95)');
+        jet.addColorStop(0.4, 'rgba(255,170,60,0.8)');
+        jet.addColorStop(1, 'rgba(255,90,20,0)');
+        ctx.fillStyle = jet;
+        ctx.beginPath();
+        ctx.moveTo(-t.radius + 3, -t.radius * 0.45);
+        ctx.lineTo(-t.radius - len, 0);
+        ctx.lineTo(-t.radius + 3, t.radius * 0.45);
+        ctx.closePath();
+        ctx.fill();
+        ctx.restore();
+      }
+      drawTank(ctx, { model: t.model.id, radius: t.radius, color: t.frozenT > 0 ? mixIce(t.color) : t.color, angle: t.angle, turret: t.turret, treadL: t.treadL, treadR: t.treadR, recoil: t.recoil, weapon: t.weapon, flash: clamp(1 - t.hitT * 8, 0, 1), damage: 1 - t.armour / t.maxArmour, seed: t.id * 17 + 3, lift: t.lift, heat: t.heat }, t.x, t.y, this.time);
     }
 
     // Flags on the ground, then those being carried.
@@ -567,6 +671,7 @@ export class MatchView {
     // Energy bars and names over the tanks, and what each base needs.
     drawDefenceLabels(ctx, m, v, cam.player, this.time);
     drawHazardLabels(ctx, m, v, cam.player, this.time);
+    drawExtrasLabels(ctx, m, v, cam.player, this.time);
     for (const t of m.tanks) if (t.alive && inView(t, v)) this.drawTankLabel(ctx, t);
 
     const me = cam.player >= 0 ? m.tanks[cam.player]! : null;
@@ -834,7 +939,8 @@ export class MatchView {
     const bw = 44;
     const bh = 6;
     const x = t.x - bw / 2;
-    const y = t.y - t.radius - 20;
+    // A tank in the air takes its bars up with it.
+    const y = t.y - t.radius - 20 - t.lift * 22;
     const f = clamp(t.armour / t.maxArmour, 0, 1);
     ctx.fillStyle = 'rgba(0,0,0,0.65)';
     ctx.fillRect(x - 1.5, y - 1.5, bw + 3, bh + 3);
@@ -849,6 +955,13 @@ export class MatchView {
     // Tick marks every 25 armour.
     ctx.fillStyle = 'rgba(0,0,0,0.35)';
     for (let k = 25; k < t.maxArmour; k += 25) ctx.fillRect(x + (bw * k) / t.maxArmour, y, 1, bh);
+    // The heat of the guns, under the armour: it blinks while they are jammed.
+    if (this.match.abilities && t.heat > 0.04) {
+      ctx.fillStyle = 'rgba(0,0,0,0.65)';
+      ctx.fillRect(x - 1.5, y + bh + 1, bw + 3, 5);
+      ctx.fillStyle = t.overheated && Math.sin(this.time * 14) > 0 ? '#ffffff' : heatColor(t.heat);
+      ctx.fillRect(x, y + bh + 2.5, bw * t.heat, 2.5);
+    }
     ctx.font = 'bold 11px "Segoe UI", system-ui, sans-serif';
     ctx.textAlign = 'center';
     ctx.lineWidth = 3;

@@ -15,6 +15,8 @@ const make = (over: Partial<MatchSetup> = {}): Match =>
     players: [0, 1, 2].map((c) => ({ name: `P${c}`, model: 'bulldog', color: c })),
     difficulty: 1,
     lives: 3,
+    extras: false,
+    abilities: false,
     ...over,
   });
 

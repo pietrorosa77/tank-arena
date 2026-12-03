@@ -21,8 +21,9 @@ import {
 } from './arena';
 import { AI_NAMES, FLAG_LOCK_TIME, TANK_ORDER, TEAM_COLORS, THEMES, WEAPON_ORDER, WEAPONS, type Difficulty, type PickupKind, type TankModelId, type WeaponId } from './data';
 import { CHICKEN_BOOST_TIME, CHICKEN_R, FENCE_DOWN_TIME, GEN_HP, GEN_R, KEY_LOCK_TIME, KEY_R, KILL_SHIELD_TIME, LOCK_R, moveChicken, planDefences, SHIELD_R, type Bumper, type Chicken, type Defence, type KeyCache, type RaidKey } from './defences';
+import { FUEL, FUEL_COLOR, PAD_TRIGGER, RECALL_COOLDOWN, RECALL_TIME, type FuelTank, type Pad, type PadKind } from './extras';
 import { ALERT_RANGE, ALERT_RATE, beamLength, LASER, laserArm, laserThreat, PLASMA_COLOR, PLASMA_SPLASH, TURRET_R, turretSpec, type Laser, type Turret, type TurretKind } from './hazards';
-import { Tank, type TankSpec } from './tank';
+import { JUMP_RANGE, SPAWN_SHIELD, Tank, type TankSpec } from './tank';
 
 export const STEP = 1 / 120;
 
@@ -50,6 +51,10 @@ export interface MatchSetup {
   hazards?: boolean;
   /** The cannon towers of the bases (on with the defences unless false). */
   towers?: boolean;
+  /** Teleporters, recall pads and fuel tanks out in the arena (on unless false). */
+  extras?: boolean;
+  /** Jump, nitro and the overheating of the guns (on unless false). */
+  abilities?: boolean;
 }
 
 export interface Projectile {
@@ -139,7 +144,20 @@ export type MatchEvent =
   | { type: 'hazard'; kind: 'laser' | 'plasma'; tank: number; x: number; y: number }
   | { type: 'generator'; team: number; by: number; x: number; y: number; left: number }
   | { type: 'bumper'; x: number; y: number }
-  | { type: 'reflect'; tank: number; x: number; y: number };
+  | { type: 'reflect'; tank: number; x: number; y: number }
+  /** A jump from (x, y) to (tx, ty), the landing, and a jump that had nowhere to land (a person's only). */
+  | { type: 'jump'; tank: number; x: number; y: number; tx: number; ty: number }
+  | { type: 'land'; tank: number; x: number; y: number }
+  | { type: 'jumpFailed'; tank: number }
+  /** The guns overheated, and are ready again. */
+  | { type: 'overheat'; tank: number }
+  | { type: 'cooled'; tank: number }
+  /** A tank went through a pad: to the other end of a teleporter, or home from a recall pad. */
+  | { type: 'teleport'; tank: number; kind: PadKind; x: number; y: number; tx: number; ty: number }
+  /** A recall pad said no: the tank has a flag, or has used one too lately (`left` seconds to go). */
+  | { type: 'recall'; tank: number; refused: 'flag' | 'wait'; left: number }
+  | { type: 'fuel'; action: 'boom'; id: number; x: number; y: number; by: number }
+  | { type: 'fuel'; action: 'up'; id: number; x: number; y: number };
 
 const FLAG_RETURN_TIME = 20;
 const FLAG_TOUCH = 20;
@@ -152,6 +170,7 @@ const PROP_SHOT_MARGIN = 3;
 const GEN_HIT2 = (GEN_R + PROP_SHOT_MARGIN) ** 2;
 const PYLON_HIT2 = (LASER.pylonR + PROP_SHOT_MARGIN) ** 2;
 const TURRET_HIT2 = (TURRET_R + PROP_SHOT_MARGIN) ** 2;
+const FUEL_HIT2 = (FUEL.r + PROP_SHOT_MARGIN) ** 2;
 /** A match that nobody wins ends after this long; the tank with the most armour left wins it. */
 export const MATCH_TIME_LIMIT = 600;
 /** How long the reflector sends shots back. */
@@ -182,6 +201,12 @@ export class Match {
   readonly lasers: Laser[];
   /** Cannon towers on the bases, and the cannons and plasma launchers of the arena. */
   readonly turrets: Turret[];
+  /** Teleporter pads (in pairs), and recall pads that send a tank home. */
+  readonly pads: Pad[];
+  /** Fuel tanks, which explode when they are shot. */
+  readonly fuelTanks: FuelTank[];
+  /** Whether tanks can jump, burn nitro and overheat their guns. */
+  readonly abilities: boolean;
   /** One shared key, not inventory or loot per team. */
   raidKey: RaidKey | null;
   private readonly raidGround: Uint8Array;
@@ -195,6 +220,8 @@ export class Match {
   private hazardT = new Map<number, number>();
   /** Seconds until the lasers next measure how far their beams get. */
   private beamT = 0;
+  /** When a tank may next be told by a recall pad that it was refused. */
+  private padNoteT = new Map<number, number>();
 
   constructor(setup: MatchSetup) {
     this.setup = setup;
@@ -216,13 +243,16 @@ export class Match {
     });
     for (const t of this.tanks) this.spawnAtBase(t);
     const raidRng = new Rng(hashInts(setup.seed, 4242));
-    const plan = planDefences(this.arena, raidRng, setup.defences !== false, setup.hazards !== false, setup.towers !== false);
+    const plan = planDefences(this.arena, raidRng, setup.defences !== false, setup.hazards !== false, setup.towers !== false, setup.extras !== false);
     this.defences = plan.defences;
     this.bumpers = plan.bumpers;
     this.chickens = plan.chickens;
     this.keyCaches = plan.keyCaches;
     this.lasers = plan.lasers;
     this.turrets = plan.turrets;
+    this.pads = plan.pads;
+    this.fuelTanks = plan.fuelTanks;
+    this.abilities = setup.abilities !== false;
     this.raidGround = plan.raidGround;
     this.raidKey = plan.keyCaches.length ? { state: 'hidden', tile: raidRng.pick(plan.keyCaches).tile } : null;
     this.ais = this.tanks.map((t) => (t.human ? null : new TankAI(t.id, hashInts(setup.seed, t.id, 5))));
@@ -258,16 +288,21 @@ export class Match {
       const ai = this.ais[t.id];
       if (ai) ai.update(this, t, dt);
       t.handleWeaponSwitch();
+      this.abilityControls(t, dt);
     }
 
     const grip = this.theme.grip;
     for (const t of this.tanks) {
       if (!t.alive) continue;
+      const wasFlying = t.air > 0;
       const tile = tileAt(this.arena, t.x, t.y);
-      t.onMud = tile === MUD;
+      t.onMud = !wasFlying && tile === MUD;
       const px = t.x;
       const py = t.y;
       t.integrate(dt, grip, t.onMud, t.carrying >= 0);
+      // Nothing on the ground touches a tank in the air.
+      if (t.air > 0) continue;
+      if (wasFlying) this.events.push({ type: 'land', tank: t.id, x: t.x, y: t.y });
       const wall = resolveCircle(this.arena, t, t.radius);
       const hit = this.collideProps(t) || wall;
       if (hit) {
@@ -297,6 +332,8 @@ export class Match {
     this.updateChickens(dt);
     this.updateHazards(dt);
     this.updateTurrets(dt);
+    this.updatePads(dt);
+    this.updateFuel(dt);
     this.updateFlags(dt);
     this.updateRespawns(dt);
     for (const [k, v] of this.ramT) {
@@ -307,16 +344,75 @@ export class Match {
   }
 
   // -------------------------------------------------------------------------------------------------------------------
+  // Abilities: the guns cool down, a jump is asked for, nitro is held.
+
+  private abilityControls(t: Tank, dt: number): void {
+    const c = t.control;
+    if (t.cool(dt)) this.events.push({ type: 'cooled', tank: t.id });
+    if (!this.abilities) {
+      c.jump = false;
+      c.nitro = false;
+      return;
+    }
+    if (!c.jump) return;
+    c.jump = false;
+    this.tryJump(t);
+  }
+
+  /**
+   * A jump along the hull (backwards when the tank is reversing): as far as it can go, to a landing that is free. Nothing touches
+   * the tank in the air, which is what makes it an escape; but the enemy fences and shields are not something to jump over.
+   */
+  private tryJump(t: Tank): void {
+    if (t.air > 0 || t.jumpCd > 0 || t.frozenT > 0) return;
+    const dir = t.control.throttle < -0.3 ? t.angle + Math.PI : t.angle;
+    for (let d = JUMP_RANGE; d >= 50; d -= 12) {
+      const x = t.x + Math.cos(dir) * d;
+      const y = t.y + Math.sin(dir) * d;
+      if (!this.canLand(t, x, y)) continue;
+      this.events.push({ type: 'jump', tank: t.id, x: t.x, y: t.y, tx: x, ty: y });
+      t.startJump({ x, y });
+      return;
+    }
+    if (t.human) this.events.push({ type: 'jumpFailed', tank: t.id });
+  }
+
+  /** Whether a tank could come down with its hull at (x, y): open ground it can reach, nobody and nothing solid there, and nothing deadly. */
+  canLand(t: Tank, x: number, y: number): boolean {
+    const a = this.arena;
+    const r = t.radius;
+    if (x < r + 4 || y < r + 4 || x > a.w - r - 4 || y > a.h - r - 4) return false;
+    for (let k = 0; k < 8; k++) {
+      if (blocksTank(tileAt(a, x + Math.cos((k * Math.PI) / 4) * r, y + Math.sin((k * Math.PI) / 4) * r))) return false;
+    }
+    const i = tileIndexAt(a, x, y);
+    if (i < 0 || blocksTank(a.grid[i]!) || !a.reach[i]) return false;
+    const free = (p: Vec2, size: number) => Math.hypot(p.x - x, p.y - y) >= size + r + 2;
+    if (this.tanks.some((o) => o !== t && o.alive && o.air <= 0 && !free(o, o.radius))) return false;
+    if (this.bumpers.some((b) => !free(b, b.r))) return false;
+    if (this.lasers.some((l) => !free(l, LASER.pylonR))) return false;
+    if (this.turrets.some((u) => u.alive && !free(u, TURRET_R))) return false;
+    if (this.fuelTanks.some((f) => f.alive && !free(f, FUEL.r))) return false;
+    if (this.defences.some((d) => d.gens.some((g) => g.alive && !free(g, GEN_R)))) return false;
+    if (this.deadlyAt(t.id, x, y, r + 4)) return false;
+    // From outside an enemy fence that is up, a tank may not land inside it.
+    return this.defences.every((d) => {
+      if (d.team === t.id || !this.fenceUp(d.team)) return true;
+      return Math.hypot(x - d.base.x, y - d.base.y) >= d.ringR + r + 4 || Math.hypot(t.x - d.base.x, t.y - d.base.y) < d.ringR;
+    });
+  }
+
+  // -------------------------------------------------------------------------------------------------------------------
   // Tanks bumping into each other.
 
   private collideTanks(_dt: number): void {
     const ts = this.tanks;
     for (let i = 0; i < ts.length; i++) {
       const a = ts[i]!;
-      if (!a.alive) continue;
+      if (!a.alive || a.air > 0) continue;
       for (let j = i + 1; j < ts.length; j++) {
         const b = ts[j]!;
-        if (!b.alive) continue;
+        if (!b.alive || b.air > 0) continue;
         const dx = b.x - a.x;
         const dy = b.y - a.y;
         const min = a.radius + b.radius;
@@ -359,7 +455,9 @@ export class Match {
 
   private fire(t: Tank): void {
     const c = t.control;
-    if (!c.fire || t.cooldown > 0) return;
+    if (!c.fire || t.cooldown > 0 || t.air > 0) return;
+    // Overheated guns jam until they have vented.
+    if (this.abilities && t.overheated) return;
     const w = WEAPONS[t.weapon];
     if (t.ammo[t.weapon] <= 0) return;
     const barrel = t.muzzleDistance;
@@ -412,6 +510,7 @@ export class Match {
     t.stats.shots++;
     if (t.weapon !== 'mines' && t.weapon !== 'flamer' && t.weapon !== 'minigun') t.recoil = 1;
     this.events.push({ type: 'shot', weapon: t.weapon, tank: t.id, x: ox, y: oy, angle: t.turret });
+    if (this.abilities && t.heatUp(w.heat)) this.events.push({ type: 'overheat', tank: t.id });
     if (t.ammo[t.weapon] <= 0) t.weapon = 'cannon';
   }
 
@@ -425,7 +524,7 @@ export class Match {
     let best = -1;
     let bestScore = Infinity;
     for (const o of this.tanks) {
-      if (o === t || !o.alive) continue;
+      if (o === t || !o.alive || o.air > 0) continue;
       const dx = o.x - t.x;
       const dy = o.y - t.y;
       const d = Math.hypot(dx, dy);
@@ -452,7 +551,7 @@ export class Match {
       let best: Tank | null = null;
       let bestD = reach;
       for (const o of this.tanks) {
-        if (o === t || !o.alive || hit.has(o.id)) continue;
+        if (o === t || !o.alive || o.air > 0 || hit.has(o.id)) continue;
         const dx = o.x - from.x;
         const dy = o.y - from.y;
         const d = Math.hypot(dx, dy) - o.radius;
@@ -504,7 +603,7 @@ export class Match {
       len += stepLen;
     }
     for (const o of this.tanks) {
-      if (o === t || !o.alive) continue;
+      if (o === t || !o.alive || o.air > 0) continue;
       const rx = o.x - ox;
       const ry = o.y - oy;
       const along = rx * dx + ry * dy;
@@ -532,6 +631,12 @@ export class Match {
       const along = (u.x - ox) * dx + (u.y - oy) * dy;
       if (along > 0 && along < len && Math.abs(-(u.x - ox) * dy + (u.y - oy) * dx) < TURRET_R + 4) this.hitTurret(u, w.damage, t.id);
     }
+    // And the fuel tanks.
+    for (const f of this.fuelTanks) {
+      if (!f.alive) continue;
+      const along = (f.x - ox) * dx + (f.y - oy) * dy;
+      if (along > 0 && along < len && Math.abs(-(f.x - ox) * dy + (f.y - oy) * dx) < FUEL.r + 4) this.hitFuel(f, w.damage, t.id);
+    }
     this.events.push({ type: 'beam', weapon: 'railgun', points: [{ x: ox, y: oy }, { x: ox + dx * len, y: oy + dy * len }] });
   }
 
@@ -554,7 +659,7 @@ export class Match {
       if (p.weapon === 'mortar') {
         p.t += dt;
         if (p.t >= p.dur) {
-          this.explode(p.tx, p.ty, p.plasma ? PLASMA_SPLASH : WEAPONS.mortar.splash, p.damage, p.owner, 'mortar', p.plasma);
+          this.explode(p.tx, p.ty, p.plasma ? PLASMA_SPLASH : WEAPONS.mortar.splash, p.damage, p.owner, 'mortar', { plasma: p.plasma });
           this.projectiles.splice(i, 1);
         } else {
           const k = p.t / p.dur;
@@ -601,7 +706,7 @@ export class Match {
         }
         if (prop === 'bounced') continue;
         for (const t of this.tanks) {
-          if (!t.alive) continue;
+          if (!t.alive || t.air > 0) continue;
           // Your own shells only hit you after a ricochet.
           if (t.id === p.owner && !(p.weapon === 'ricochet' && p.bounces < 3)) continue;
           const dx = t.x - p.x;
@@ -670,10 +775,19 @@ export class Match {
     if (this.bumpers.some((b) => blocks(b, b.r))) return false;
     if (this.lasers.some((l) => blocks(l, LASER.pylonR))) return false;
     if (this.turrets.some((u) => u.alive && blocks(u, TURRET_R))) return false;
+    if (this.fuelTanks.some((f) => f.alive && blocks(f, FUEL.r))) return false;
     return !this.defences.some((d) => d.team !== owner && !this.tanks[d.team]!.out && d.gens.some((g) => g.alive && blocks(g, GEN_R)));
   }
 
-  /** Whether a tank of team `me` and radius `r` at (x, y) would be blown up by an enemy fence or shield. */
+  /** Whether (x, y) is on a pad, as far as a computer driver that does not want to be sent anywhere is concerned. */
+  padAt(x: number, y: number): boolean {
+    return this.pads.some((p) => Math.hypot(x - p.x, y - p.y) < PAD_TRIGGER + 8);
+  }
+
+  /**
+   * Whether a tank of team `me` and radius `r` at (x, y) would be blown up by an enemy fence or shield. Lasers and plasma are counted
+   * too, as the places a driver should keep out of.
+   */
   deadlyAt(me: number, x: number, y: number, r: number): boolean {
     for (const d of this.defences) {
       if (d.team === me) continue;
@@ -711,10 +825,13 @@ export class Match {
       const r1 = Math.min(a.rows - 1, Math.floor((cy + reach) / TILE));
       for (let r = r0; r <= r1; r++) for (let c = c0; c <= c1; c++) if (test((c + 0.5) * TILE, (r + 0.5) * TILE)) out[r * a.cols + c] = 1;
     };
-    // A bumper takes its own tile; tanks can drive past it on either side. So do the solid pylons and turrets.
+    // A bumper takes its own tile; tanks can drive past it on either side. So do the solid pylons, turrets and fuel tanks.
     for (const b of this.bumpers) mark((x, y) => Math.hypot(x - b.x, y - b.y) < TILE * 0.5, b.x, b.y, TILE);
     for (const l of this.lasers) mark((x, y) => Math.hypot(x - l.x, y - l.y) < TILE * 0.5, l.x, l.y, TILE);
     for (const u of this.turrets) if (u.alive) mark((x, y) => Math.hypot(x - u.x, y - u.y) < TILE * 0.5, u.x, u.y, TILE);
+    for (const f of this.fuelTanks) if (f.alive) mark((x, y) => Math.hypot(x - f.x, y - f.y) < TILE * 0.5, f.x, f.y, TILE);
+    // Nor does a computer tank drive over a pad by accident (it would be sent somewhere): a recall pad is where it goes on purpose.
+    for (const p of this.pads) mark((x, y) => Math.hypot(x - p.x, y - p.y) < TILE * 0.5, p.x, p.y, TILE);
     for (const d of this.defences) {
       if (d.team === t.id) continue;
       if (this.fenceUp(d.team) && Math.hypot(t.x - d.base.x, t.y - d.base.y) > d.ringR) {
@@ -769,6 +886,7 @@ export class Match {
     }
     for (const l of this.lasers) if (this.pushOut(t, l.x, l.y, LASER.pylonR)) hit = true;
     for (const u of this.turrets) if (u.alive && this.pushOut(t, u.x, u.y, TURRET_R)) hit = true;
+    for (const f of this.fuelTanks) if (f.alive && this.pushOut(t, f.x, f.y, FUEL.r)) hit = true;
     return hit;
   }
 
@@ -836,6 +954,14 @@ export class Match {
       if (u.team >= 0 ? p.owner === u.team : p.owner < 0) continue;
       if (p.weapon === 'rockets' || p.weapon === 'frost') this.explode(px, py, WEAPONS[p.weapon].splash, p.damage * 0.6, p.owner, p.weapon);
       this.hitTurret(u, p.weapon === 'flamer' ? p.damage * 2 : p.damage, p.owner);
+      return 'dead';
+    }
+    for (const f of this.fuelTanks) {
+      const fx = p.x - f.x;
+      const fy = p.y - f.y;
+      if (!f.alive || fx * fx + fy * fy > FUEL_HIT2) continue;
+      if (p.weapon === 'rockets' || p.weapon === 'frost') this.explode(px, py, WEAPONS[p.weapon].splash, p.damage * 0.6, p.owner, p.weapon);
+      this.hitFuel(f, p.weapon === 'flamer' ? p.damage * 2 : p.damage, p.owner);
       return 'dead';
     }
     return null;
@@ -918,7 +1044,7 @@ export class Match {
       }
       // Enemies touching the fence from outside, or the shield, blow up.
       for (const t of this.tanks) {
-        if (!t.alive || t.id === d.team) continue;
+        if (!t.alive || t.air > 0 || t.id === d.team) continue;
         const dist = Math.hypot(t.x - d.base.x, t.y - d.base.y);
         if (d.fenceUp && dist > d.ringR && dist - t.radius < d.ringR) this.zap(t, d.team, 'fence');
         else if (this.shieldUp(d.team)) {
@@ -935,7 +1061,7 @@ export class Match {
       let closest: Tank | undefined;
       let distance = Infinity;
       for (const t of this.tanks) {
-        if (!t.alive) continue;
+        if (!t.alive || t.air > 0) continue;
         const d = Math.hypot(t.x - key.x, t.y - key.y);
         if (d > t.radius + KEY_R || d >= distance) continue;
         closest = t;
@@ -947,7 +1073,7 @@ export class Match {
       }
     } else if (key?.state === 'carried') {
       const t = this.tanks[key.tank]!;
-      const d = this.defences.find((base) =>
+      const d = t.air > 0 ? undefined : this.defences.find((base) =>
         base.team !== t.id && this.fenceUp(base.team) && Math.hypot(t.x - base.lock.x, t.y - base.lock.y) <= t.radius + LOCK_R);
       if (d) {
         this.raidKey = { state: 'inserted', team: d.team, by: t.id, expiresAt: this.time + KEY_LOCK_TIME };
@@ -1016,7 +1142,7 @@ export class Match {
     for (const chicken of this.chickens) {
       if (!chicken.alive) continue;
       moveChicken(chicken, this.arena, this.defences, this.tanks, this.rng, dt);
-      const t = this.tanks.find((t) => t.alive && Math.hypot(t.x - chicken.x, t.y - chicken.y) <= t.radius + CHICKEN_R);
+      const t = this.tanks.find((t) => t.alive && t.air <= 0 && Math.hypot(t.x - chicken.x, t.y - chicken.y) <= t.radius + CHICKEN_R);
       if (!t) continue;
       chicken.alive = false;
       t.boostT = Math.max(t.boostT, CHICKEN_BOOST_TIME);
@@ -1046,7 +1172,7 @@ export class Match {
       l.angle = wrapAngle(l.angle + l.speed * dt);
       if (remeasure) for (let k = 0; k < l.arms; k++) l.reach[k] = beamLength(this.arena, l.x, l.y, laserArm(l, k));
       for (const t of this.tanks) {
-        if (!t.alive) continue;
+        if (!t.alive || t.air > 0) continue;
         const dx = t.x - l.x;
         const dy = t.y - l.y;
         const far = LASER.reach + t.radius + LASER.width;
@@ -1068,6 +1194,18 @@ export class Match {
   /** Whether a turret can hit this tank right now: in its range (longer on alert), with a clear line. */
   turretCanHit(u: Turret, t: Tank): boolean {
     return u.alive && this.turretSees(u, t, turretSpec(u).range * (this.turretAlert(u) ? ALERT_RANGE : 1));
+  }
+
+  /**
+   * Whether a laser beam is on this tank right now, or a plasma orb is about to come down on it: no time left to drive out of the way
+   * (a jump gets it out at once).
+   */
+  hazardImminent(t: Tank): boolean {
+    for (const l of this.lasers) if (laserThreat(l, t.x, t.y, t.radius, 0)) return true;
+    for (const p of this.projectiles) {
+      if (p.plasma && p.dur - p.t < 0.5 && Math.hypot(p.tx - t.x, p.ty - t.y) < PLASMA_SPLASH + t.radius) return true;
+    }
+    return false;
   }
 
   /** The way out for a tank in a laser's way or under a plasma orb coming down: the angle to drive at, or null when it is safe. */
@@ -1134,7 +1272,7 @@ export class Match {
 
   /** Whether a turret can see and hit this tank: an enemy, in range, with a clear line (a plasma launcher only needs to see it). */
   private turretSees(u: Turret, t: Tank, range: number): boolean {
-    if (!t.alive || t.id === u.team) return false;
+    if (!t.alive || t.air > 0 || t.id === u.team) return false;
     const d = Math.hypot(t.x - u.x, t.y - u.y);
     if (d > range || d < turretSpec(u).minRange) return false;
     return u.kind === 'plasma' && u.team < 0 ? lineOfSight(this.arena, u.x, u.y, t.x, t.y) : this.laneClear(u.x, u.y, t, u.team, undefined, u);
@@ -1205,6 +1343,124 @@ export class Match {
     this.events.push({ type: 'turret', action: 'shot', id: u.id, kind: u.kind, team: u.team, x: u.x, y: u.y, angle: u.angle });
   }
 
+  // -------------------------------------------------------------------------------------------------------------------
+  // Pads and fuel tanks.
+
+  /** A teleporter sends a tank that drives onto it to its other end at once; a recall pad sends it home once it has stayed on it long enough. */
+  private updatePads(dt: number): void {
+    if (!this.pads.length) return;
+    for (const p of this.pads) p.flash = Math.max(0, p.flash - dt * 2);
+    const reach2 = PAD_TRIGGER ** 2;
+    for (const t of this.tanks) {
+      const on = t.alive && t.air <= 0 ? this.pads.find((p) => (t.x - p.x) ** 2 + (t.y - p.y) ** 2 <= reach2) : undefined;
+      if (!on) {
+        // Off the pads: the charge is lost, and a tank that was just sent somewhere may use a pad again.
+        t.recallT = 0;
+        t.padLock = false;
+      } else if (!t.padLock) {
+        if (on.kind === 'link') this.teleport(t, on);
+        else this.recall(t, on, dt);
+      }
+    }
+  }
+
+  /** Moves a tank to a spot at once, still and facing the same way; whoever was driving it plans a new route. */
+  private moveTo(t: Tank, x: number, y: number): void {
+    t.x = x;
+    t.y = y;
+    t.vx = 0;
+    t.vy = 0;
+    t.stuckT = 0;
+    t.recallT = 0;
+    t.padLock = true;
+    this.ais[t.id]?.reset();
+  }
+
+  private teleport(t: Tank, from: Pad): void {
+    const to = this.pads[from.twin]!;
+    this.events.push({ type: 'teleport', tank: t.id, kind: 'link', x: from.x, y: from.y, tx: to.x, ty: to.y });
+    from.flash = 1;
+    to.flash = 1;
+    this.moveTo(t, to.x, to.y);
+  }
+
+  private recall(t: Tank, pad: Pad, dt: number): void {
+    // A flag is too heavy to beam home, or the pads would make stealing one too easy.
+    if (t.carrying >= 0) {
+      t.recallT = 0;
+      this.padNote(t, 'flag', 0);
+      return;
+    }
+    if (t.recallCd > 0) {
+      this.padNote(t, 'wait', t.recallCd);
+      return;
+    }
+    t.recallT += dt;
+    if (t.recallT < RECALL_TIME) return;
+    const b = this.baseOf(t.id);
+    const angle = Math.atan2(this.arena.h / 2 - b.y, this.arena.w / 2 - b.x);
+    const x = b.x + Math.cos(angle) * 34;
+    const y = b.y + Math.sin(angle) * 34;
+    this.events.push({ type: 'teleport', tank: t.id, kind: 'home', x: t.x, y: t.y, tx: x, ty: y });
+    pad.flash = 1;
+    this.moveTo(t, x, y);
+    t.recallCd = RECALL_COOLDOWN;
+    // Some cover on arrival, as after a respawn.
+    t.shield = Math.max(t.shield, SPAWN_SHIELD);
+    t.shieldT = Math.max(t.shieldT, 3);
+  }
+
+  /** Tells a person why a recall pad did nothing, now and then. */
+  private padNote(t: Tank, refused: 'flag' | 'wait', left: number): void {
+    if (!t.human || (this.padNoteT.get(t.id) ?? -1) > this.time) return;
+    this.padNoteT.set(t.id, this.time + 2.5);
+    this.events.push({ type: 'recall', tank: t.id, refused, left });
+  }
+
+  /** A shot, a beam or a blast against a fuel tank: it loses armour, and when that is gone it is lit, and explodes as the fuse burns down. */
+  private hitFuel(f: FuelTank, dmg: number, by: number): void {
+    if (!f.alive || f.fuse >= 0) return;
+    f.hp -= dmg;
+    f.flash = 1;
+    this.events.push({ type: 'hit', weapon: 'cannon', target: -1, x: f.x, y: f.y, dmg: 0 });
+    if (f.hp > 0) return;
+    f.fuse = FUEL.fuse;
+    f.by = by;
+  }
+
+  private updateFuel(dt: number): void {
+    for (const f of this.fuelTanks) {
+      f.flash = Math.max(0, f.flash - dt * 3);
+      if (f.alive) {
+        if (f.fuse < 0) continue;
+        f.fuse -= dt;
+        if (f.fuse <= 0) this.blowFuel(f);
+        continue;
+      }
+      f.respawnT -= dt;
+      if (f.respawnT > 0) continue;
+      // Replaced once nobody stands where it goes.
+      if (this.tanks.some((t) => t.alive && Math.hypot(t.x - f.x, t.y - f.y) < t.radius + FUEL.r + 6)) {
+        f.respawnT = 1;
+        continue;
+      }
+      f.alive = true;
+      f.hp = FUEL.hp;
+      f.fuse = -1;
+      f.by = -1;
+      f.flash = 0;
+      this.events.push({ type: 'fuel', action: 'up', id: f.id, x: f.x, y: f.y });
+    }
+  }
+
+  private blowFuel(f: FuelTank): void {
+    f.alive = false;
+    f.fuse = -1;
+    f.respawnT = FUEL.respawn;
+    this.events.push({ type: 'fuel', action: 'boom', id: f.id, x: f.x, y: f.y, by: f.by });
+    this.explode(f.x, f.y, FUEL.blast, FUEL.damage, f.by, 'mortar', { fuel: true });
+  }
+
   private steerRocket(p: Projectile, dt: number): void {
     const target = p.target >= 0 ? this.tanks[p.target] : undefined;
     const speed = Math.min(Math.hypot(p.vx, p.vy) + 380 * dt, 520);
@@ -1231,7 +1487,7 @@ export class Match {
         continue;
       }
       for (const t of this.tanks) {
-        if (!t.alive || t.id === m.owner) continue;
+        if (!t.alive || t.air > 0 || t.id === m.owner) continue;
         const r = t.radius + 10;
         if ((t.x - m.x) ** 2 + (t.y - m.y) ** 2 > r * r) continue;
         this.mines.splice(i, 1);
@@ -1241,21 +1497,28 @@ export class Match {
     }
   }
 
-  private explode(x: number, y: number, radius: number, dmg: number, owner: number, weapon: WeaponId, plasma = false): void {
-    this.events.push({ type: 'explosion', x, y, radius, color: plasma ? PLASMA_COLOR : WEAPONS[weapon].color });
+  /**
+   * A blast: hurts the tanks in it (the more, the nearer; your own blasts hurt you less, a fuel tank's no less than anybody's), breaks
+   * crates, hits generators, turrets and mines, and sets off any fuel tank in reach.
+   */
+  private explode(x: number, y: number, radius: number, dmg: number, owner: number, weapon: WeaponId, opts: { plasma?: boolean; fuel?: boolean } = {}): void {
+    const { plasma = false, fuel = false } = opts;
+    this.events.push({ type: 'explosion', x, y, radius, color: fuel ? FUEL_COLOR : plasma ? PLASMA_COLOR : WEAPONS[weapon].color });
     for (const t of this.tanks) {
-      if (!t.alive) continue;
+      if (!t.alive || t.air > 0) continue;
       const d = Math.hypot(t.x - x, t.y - y) - t.radius;
       if (d > radius) continue;
       const k = clamp(1 - d / radius, 0.35, 1);
-      // Your own blasts hurt you, but less.
-      this.damage(t, dmg * k * (t.id === owner ? 0.5 : 1), owner, weapon, true);
+      const dealt = dmg * k * (t.id === owner && !fuel ? 0.5 : 1);
+      this.damage(t, dealt, owner, weapon, true);
+      // So that the people hurt by a fuel tank see how much.
+      if (fuel) this.events.push({ type: 'hit', weapon, target: t.id, x: t.x, y: t.y, dmg: dealt });
       if (weapon === 'frost') t.frozenT = Math.max(t.frozenT, 3);
-      if (plasma) {
-        // Plasma clings: the tank burns for a while.
-        t.burnT = Math.max(t.burnT, 2);
+      if (plasma || fuel) {
+        // Plasma clings, and burning fuel: the tank burns for a while.
+        t.burnT = Math.max(t.burnT, fuel ? 2.2 : 2);
         t.burnBy = owner;
-        this.hazardHurt('plasma', t, t.x, t.y);
+        if (plasma) this.hazardHurt('plasma', t, t.x, t.y);
       }
       // A push away from the blast.
       const ang = Math.atan2(t.y - y, t.x - x);
@@ -1285,6 +1548,8 @@ export class Match {
     for (const u of this.turrets) {
       if (u.alive && (u.team >= 0 ? owner !== u.team : owner >= 0) && Math.hypot(u.x - x, u.y - y) < radius + TURRET_R) this.hitTurret(u, dmg, owner);
     }
+    // The fuel tanks in the blast catch (one that is not lit yet), and blow up in their turn.
+    for (const f of this.fuelTanks) if (f.alive && f.fuse < 0 && Math.hypot(f.x - x, f.y - y) < radius + FUEL.r) this.hitFuel(f, dmg, owner);
     // Mines in the blast go off too, a moment later (on the next step).
     for (const m of this.mines) if (Math.hypot(m.x - x, m.y - y) < radius * 0.8) m.trigger = true;
   }
@@ -1304,7 +1569,8 @@ export class Match {
 
   /** Deals damage; the shield takes it first. Returns nothing: kills are handled here. */
   damage(t: Tank, amount: number, by: number, weapon: WeaponId, flash: boolean): void {
-    if (!t.alive || amount <= 0 || this.over) return;
+    // Nothing touches a tank in the air.
+    if (!t.alive || amount <= 0 || this.over || t.air > 0) return;
     let dmg = amount;
     if (t.shield > 0) {
       const absorbed = Math.min(t.shield, dmg);
@@ -1389,7 +1655,7 @@ export class Match {
         f.y = c.y;
         // Home with the enemy flag: that team is out.
         const home = this.baseOf(c.id);
-        if (Math.hypot(c.x - home.x, c.y - home.y) < BASE_CAPTURE) {
+        if (c.air <= 0 && Math.hypot(c.x - home.x, c.y - home.y) < BASE_CAPTURE) {
           c.carrying = -1;
           c.stats.flags++;
           f.state = 'gone';
@@ -1408,7 +1674,7 @@ export class Match {
         }
       }
       for (const t of this.tanks) {
-        if (!t.alive) continue;
+        if (!t.alive || t.air > 0) continue;
         const r = t.radius + FLAG_TOUCH;
         if ((t.x - f.x) ** 2 + (t.y - f.y) ** 2 > r * r) continue;
         if (t.id === f.team) {
@@ -1462,7 +1728,7 @@ export class Match {
     if (this.pickupT <= 0) {
       this.pickupT = this.rng.range(2.5, 5);
       if (this.pickups.length < cap) {
-        const avoid: Vec2[] = [...this.arena.bases, ...this.pickups, ...this.lasers, ...this.turrets];
+        const avoid: Vec2[] = [...this.arena.bases, ...this.pickups, ...this.lasers, ...this.turrets, ...this.pads];
         const spot = randomOpenSpot(this.arena, this.rng, avoid, TILE * 3);
         if (spot) this.addPickup(spot.x, spot.y);
       }
@@ -1471,7 +1737,7 @@ export class Match {
       const p = this.pickups[i]!;
       p.age += dt;
       for (const t of this.tanks) {
-        if (!t.alive) continue;
+        if (!t.alive || t.air > 0) continue;
         const r = t.radius + 14;
         if ((t.x - p.x) ** 2 + (t.y - p.y) ** 2 > r * r) continue;
         if (!this.collect(t, p)) continue;

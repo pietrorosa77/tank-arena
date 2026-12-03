@@ -28,10 +28,16 @@ export type Sfx =
   | 'lose'
   | 'zap'
   | 'cluck'
-  | 'bumper';
+  | 'bumper'
+  | 'jump'
+  | 'land'
+  | 'teleport'
+  | 'nitro'
+  | 'overheat'
+  | 'cooled';
 
 /** The shortest gap between two plays of the same sound, so a minigun does not become a wall of noise. */
-const GAP: Partial<Record<Sfx, number>> = { minigun: 0.06, flamer: 0.12, hit: 0.05, bounce: 0.05, explosion: 0.05 };
+const GAP: Partial<Record<Sfx, number>> = { minigun: 0.06, flamer: 0.12, hit: 0.05, bounce: 0.05, explosion: 0.05, nitro: 0.4, land: 0.1 };
 
 export type MusicKind = 'menu' | 'battle' | null;
 
@@ -187,6 +193,31 @@ export class AudioEngine {
       case 'bumper':
         this.tone('triangle', 520, 1040, 0.12, 0.3 * v);
         this.tone('sine', 1560, 1560, 0.08, 0.12 * v, 0.03);
+        break;
+      case 'jump':
+        this.tone('triangle', 180, 620, 0.2, 0.28 * v);
+        this.hiss(0.18, 1400, 0.25 * v, 4200);
+        break;
+      case 'land':
+        this.thump(100, 38, 0.2, 0.75 * v);
+        this.hiss(0.12, 900, 0.3 * v, 300);
+        break;
+      case 'teleport':
+        this.tone('sine', 380, 1700, 0.28, 0.25 * v);
+        this.tone('triangle', 1700, 420, 0.3, 0.2 * v, 0.1);
+        this.hiss(0.25, 6000, 0.15 * v, 1500, 0.05);
+        break;
+      case 'nitro':
+        this.hiss(0.45, 600, 0.4 * v, 2600);
+        this.tone('sawtooth', 90, 220, 0.4, 0.12 * v);
+        break;
+      case 'overheat':
+        this.hiss(0.7, 3500, 0.5 * v, 700);
+        this.tone('sawtooth', 320, 110, 0.45, 0.2 * v);
+        break;
+      case 'cooled':
+        this.tone('triangle', 900, 1500, 0.1, 0.18 * v);
+        this.tone('triangle', 1500, 1500, 0.08, 0.12 * v, 0.09);
         break;
       case 'win':
         this.arp([523, 659, 784, 1046, 784, 1046, 1318], 0.13, 'square', 0.2);

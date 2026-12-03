@@ -1,6 +1,7 @@
 import { clamp, type Vec2 } from '../core/math';
 import type { Rng } from '../core/rng';
 import { blocksTank, connectRaidApproaches, CRATE, CRATE_HP, FLOOR, TILE, tileCentre, WALL, type Arena } from './arena';
+import { planExtras } from './extras';
 import { canPlug, DIRECTIONS, openSpots, pick } from './placement';
 import { planHazards, planTowers } from './hazards';
 
@@ -155,8 +156,8 @@ function placeCaches(a: Arena, rng: Rng, ground: Uint8Array, avoid: Uint8Array, 
   return caches;
 }
 
-/** Place the raid objectives, the hazards of the arena and the independent arena bonuses. */
-export function planDefences(a: Arena, rng: Rng, enabled: boolean, hazards = true, towers = true) {
+/** Place the raid objectives, the hazards and extras of the arena and the independent arena bonuses. */
+export function planDefences(a: Arena, rng: Rng, enabled: boolean, hazards = true, towers = true, extras = true) {
   const avoid = new Uint8Array(a.grid.length);
   const { defences, drives } = enabled ? placeDefences(a, avoid) : { defences: [], drives: [] };
   const raidGround = enabled ? connectRaidApproaches(a, drives, defences.map((d) => d.lock), avoid) : a.reach;
@@ -189,7 +190,10 @@ export function planDefences(a: Arena, rng: Rng, enabled: boolean, hazards = tru
     const s = pick(rng, neutral, taken, TILE * 2);
     if (s) chickens.push({ ...s, angle: rng.range(0, Math.PI * 2), alive: true, turnT: 0, step: 0 });
   }
-  return { defences, bumpers, chickens, keyCaches, raidGround, lasers: arena.lasers, turrets };
+
+  // Teleporters, recall pads and fuel tanks come last, so that the layout of everything else stays as it was.
+  const more = extras ? planExtras(a, rng, raidGround, taken, [...a.bases, ...defences.map((d) => d.lock)], reserved, nextId) : { pads: [], fuelTanks: [] };
+  return { defences, bumpers, chickens, keyCaches, raidGround, lasers: arena.lasers, turrets, pads: more.pads, fuelTanks: more.fuelTanks };
 }
 
 /** Moves a chicken: it pecks about, and runs from tanks that come close. It never enters a fence or a wall. */

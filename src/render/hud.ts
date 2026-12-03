@@ -2,10 +2,11 @@ import { FLAG_GUIDE_KEY, keyName } from '../core/controls';
 import { clamp } from '../core/math';
 import { STICK_RADIUS, TouchControls } from '../core/touch';
 import { FLAG_LOCK_TIME, WEAPON_ORDER, WEAPONS } from '../game/data';
+import { FUEL_COLOR } from '../game/extras';
 import type { Match } from '../game/match';
-import type { Tank } from '../game/tank';
+import { JUMP_COOLDOWN, type Tank } from '../game/tank';
 import { drawArenaMap } from './arenaArt';
-import { healthColor, rgba } from './color';
+import { healthColor, heatColor, rgba } from './color';
 import { drawKeyIcon, KEY_COLOR } from './defenceArt';
 import { LASER_COLOR, SENTRY_COLOR } from './hazardArt';
 import { laserArm, PLASMA_COLOR } from '../game/hazards';
@@ -30,14 +31,15 @@ export function drawPlayerHud(ctx: CanvasRenderingContext2D, view: MatchView, ca
   const touch = !!aim.touch?.active;
 
   if (me) {
-    drawPlayerPanel(ctx, me, 8, 8, ui, aim.auto, m.keyHolder() === me.id);
-    drawWeaponBar(ctx, me, w, h, ui, touch);
+    drawPlayerPanel(ctx, me, 8, 8, ui, aim.auto, m.keyHolder() === me.id, m.abilities);
+    drawWeaponBar(ctx, me, w, h, ui, touch, m.abilities, view.time);
     drawArrows(ctx, view, cam, w, h);
   }
-  drawMessages(ctx, cam, w, ui, 8 + 74 * ui + 22 * ui);
+  drawMessages(ctx, cam, w, ui, 8 + panelHeight(m.abilities) * ui + 22 * ui);
   if (me && aim.hint && m.time < CONTROLS_HINT_TIME) {
-    // Alone on a narrow screen the minimap sits in the bottom right corner: keep clear of it.
-    const room = views === 1 && w < 760 ? w - 2 * (clamp(w * 0.19, 80, 190) + 12) : w - 32;
+    // The minimap sits in the bottom right corner when there is a single view (balance it on the left), and where the views meet when
+    // there are several: keep clear of it.
+    const room = views === 1 ? w - 2 * (clamp(w * 0.19, 80, 190) + 12) : w - 2 * (clamp(w * 0.26, 80, 190) / 2 + 12);
     drawHint(ctx, aim.hint, w, h, ui, clamp(CONTROLS_HINT_TIME - m.time, 0, 1), room);
   }
 
@@ -46,7 +48,7 @@ export function drawPlayerHud(ctx: CanvasRenderingContext2D, view: MatchView, ca
   } else if (me?.out && !m.over && views > 1) {
     banner(ctx, w, h, 'OUT', `Watching ${m.tanks[cam.focus]!.name}`, ui);
   }
-  if (touch) drawTouch(ctx, aim.touch!, w, h, aim.auto === true);
+  if (touch) drawTouch(ctx, aim.touch!, w, h, aim.auto === true, m.abilities);
 }
 
 /** What all players share, over the whole screen: the clock, the roster and the minimap (in the free cell when there is one). */
@@ -170,9 +172,12 @@ function raidLines(m: Match): string[] {
   }
 }
 
-function drawPlayerPanel(ctx: CanvasRenderingContext2D, t: Tank, x: number, y: number, ui: number, auto: boolean | undefined, hasKey: boolean): void {
+/** The height of a player's panel (before it is scaled): taller when it carries the gauges of the abilities. */
+const panelHeight = (abilities: boolean): number => (abilities ? 88 : 74);
+
+function drawPlayerPanel(ctx: CanvasRenderingContext2D, t: Tank, x: number, y: number, ui: number, auto: boolean | undefined, hasKey: boolean, abilities: boolean): void {
   const pw = 250 * ui;
-  const ph = 74 * ui;
+  const ph = panelHeight(abilities) * ui;
   panel(ctx, x, y, pw, ph);
   ctx.textAlign = 'left';
   ctx.font = `bold ${15 * ui}px ${FONT}`;
@@ -205,6 +210,18 @@ function drawPlayerPanel(ctx: CanvasRenderingContext2D, t: Tank, x: number, y: n
   ctx.fillStyle = '#081008';
   ctx.fillText(`ARMOUR ${Math.ceil(Math.max(0, t.armour))} / ${t.maxArmour}`, bx + 6, by + bh - 3 * ui);
 
+  // The gauges of the abilities: how hot the guns are, the nitro fuel, and whether the jump is ready.
+  let rowEnd = by + bh;
+  if (abilities) {
+    const gy = by + bh + 5 * ui;
+    const gh = 10 * ui;
+    drawGauge(ctx, bx, gy, 112 * ui, gh, t.heat, t.overheated ? '#ff4030' : heatColor(t.heat), t.overheated ? 'OVERHEATED' : 'HEAT', ui, t.overheated && Math.floor(performance.now() / 160) % 2 === 0);
+    drawGauge(ctx, bx + 118 * ui, gy, 70 * ui, gh, t.nitro, t.nitroLocked ? '#4d7388' : '#58c8ff', 'NITRO', ui, false);
+    const ready = t.jumpCd <= 0;
+    drawGauge(ctx, bx + 194 * ui, gy, 32 * ui, gh, ready ? 1 : 1 - t.jumpCd / JUMP_COOLDOWN, ready ? '#5dff9a' : '#5b6a78', 'JUMP', ui, false);
+    rowEnd = gy + gh;
+  }
+
   // Status effects.
   const status: [string, string][] = [];
   if (hasKey) status.push(['RAID KEY', KEY_COLOR]);
@@ -221,14 +238,33 @@ function drawPlayerPanel(ctx: CanvasRenderingContext2D, t: Tank, x: number, y: n
   for (const [label, color] of status) {
     const tw = ctx.measureText(label).width + 10;
     ctx.fillStyle = rgba(color, 0.2);
-    ctx.fillRect(sx, by + bh + 6 * ui, tw, 15 * ui);
+    ctx.fillRect(sx, rowEnd + 6 * ui, tw, 15 * ui);
     ctx.fillStyle = color;
-    ctx.fillText(label, sx + 5, by + bh + 17 * ui);
+    ctx.fillText(label, sx + 5, rowEnd + 17 * ui);
     sx += tw + 4;
   }
 }
 
-function drawWeaponBar(ctx: CanvasRenderingContext2D, t: Tank, w: number, h: number, ui: number, touch: boolean): void {
+/** A small bar with its name on it: `f` (0 to 1) of it is filled. */
+function drawGauge(ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h: number, f: number, color: string, label: string, ui: number, flash: boolean): void {
+  ctx.fillStyle = 'rgba(0,0,0,0.5)';
+  ctx.fillRect(x, y, w, h);
+  ctx.fillStyle = flash ? '#ffffff' : color;
+  ctx.fillRect(x, y, w * clamp(f, 0, 1), h);
+  ctx.strokeStyle = 'rgba(255,255,255,0.18)';
+  ctx.lineWidth = 1;
+  ctx.strokeRect(x + 0.5, y + 0.5, w - 1, h - 1);
+  ctx.font = `bold ${Math.max(7, 8 * ui)}px ${FONT}`;
+  ctx.textAlign = 'center';
+  ctx.lineWidth = 2.5;
+  ctx.strokeStyle = 'rgba(0,0,0,0.75)';
+  ctx.strokeText(label, x + w / 2, y + h - 2 * ui);
+  ctx.fillStyle = '#ffffff';
+  ctx.fillText(label, x + w / 2, y + h - 2 * ui);
+  ctx.textAlign = 'left';
+}
+
+function drawWeaponBar(ctx: CanvasRenderingContext2D, t: Tank, w: number, h: number, ui: number, touch: boolean, abilities: boolean, time: number): void {
   // The bar takes at most the middle 56% of the width, leaving the corners to the minimap and the touch buttons. In a small view
   // (a split screen) only the weapons the tank carries are shown.
   const full = (w * 0.56) / WEAPON_ORDER.length - 4 >= 26;
@@ -269,11 +305,16 @@ function drawWeaponBar(ctx: CanvasRenderingContext2D, t: Tank, w: number, h: num
     }
     ctx.globalAlpha = 1;
   });
-  // The name of the weapon in the turret.
+  // The name of the weapon in the turret, or a warning when the guns are jammed.
   ctx.textAlign = 'center';
   ctx.font = `bold ${13 * ui}px ${FONT}`;
-  ctx.fillStyle = WEAPONS[t.weapon].color;
-  ctx.fillText(WEAPONS[t.weapon].name.toUpperCase(), w / 2, y0 - 8);
+  if (abilities && t.overheated) {
+    ctx.fillStyle = Math.sin(time * 14) > 0 ? '#ff4030' : '#ffd0c8';
+    ctx.fillText('OVERHEATED', w / 2, y0 - 8);
+  } else {
+    ctx.fillStyle = WEAPONS[t.weapon].color;
+    ctx.fillText(WEAPONS[t.weapon].name.toUpperCase(), w / 2, y0 - 8);
+  }
 }
 
 /** The tanks, their armour, lives and flags, in a panel whose top right corner is at (right, top). */
@@ -414,6 +455,18 @@ function drawMinimap(ctx: CanvasRenderingContext2D, view: MatchView, x: number, 
     const size = u.team >= 0 ? 3 : 4.5;
     ctx.fillRect(x + u.x * sx - size / 2, y + u.y * sy - size / 2, size, size);
   }
+  // Teleporters (a ring in the colour of the pair), recall pads (a white square) and fuel tanks (orange dots).
+  ctx.lineWidth = 1.5;
+  for (const p of m.pads) {
+    ctx.strokeStyle = p.color;
+    if (p.kind === 'link') {
+      ctx.beginPath();
+      ctx.arc(x + p.x * sx, y + p.y * sy, 3.2, 0, Math.PI * 2);
+      ctx.stroke();
+    } else ctx.strokeRect(x + p.x * sx - 2.5, y + p.y * sy - 2.5, 5, 5);
+  }
+  ctx.fillStyle = FUEL_COLOR;
+  for (const f of m.fuelTanks) if (f.alive) ctx.fillRect(x + f.x * sx - 1.2, y + f.y * sy - 1.2, 2.4, 2.4);
   const key = m.raidKey;
   ctx.fillStyle = 'rgba(160,220,255,0.6)';
   for (const b of m.bumpers) ctx.fillRect(x + b.x * sx - 1, y + b.y * sy - 1, 2, 2);
@@ -545,7 +598,7 @@ function drawArrows(ctx: CanvasRenderingContext2D, view: MatchView, cam: Cam, w:
   }
 }
 
-function drawTouch(ctx: CanvasRenderingContext2D, touch: TouchControls, w: number, h: number, auto: boolean): void {
+function drawTouch(ctx: CanvasRenderingContext2D, touch: TouchControls, w: number, h: number, auto: boolean, abilities: boolean): void {
   const draw = (s: TouchControls['move'], color: string, hint: string, hx: number) => {
     if (s) {
       ctx.strokeStyle = rgba(color, 0.5);
@@ -579,6 +632,23 @@ function drawTouch(ctx: CanvasRenderingContext2D, touch: TouchControls, w: numbe
   ctx.font = `bold 12px ${FONT}`;
   ctx.textAlign = 'center';
   ctx.fillText('WEAPON', wb.x, wb.y + 4);
+  if (abilities) {
+    // A tap on JUMP, and NITRO while a finger holds it.
+    const button = (b: { x: number; y: number; r: number }, label: string, lit: boolean) => {
+      ctx.fillStyle = lit ? 'rgba(88,200,255,0.55)' : 'rgba(10,13,22,0.7)';
+      ctx.strokeStyle = lit ? '#58c8ff' : 'rgba(255,255,255,0.5)';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.arc(b.x, b.y, b.r, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = '#fff';
+      ctx.font = `bold 11px ${FONT}`;
+      ctx.fillText(label, b.x, b.y + 4);
+    };
+    button(touch.jumpButton(w, h), 'JUMP', false);
+    button(touch.nitroButton(w, h), 'NITRO', touch.nitroHeld);
+  }
   const pb = touch.pauseButton(w);
   ctx.fillStyle = 'rgba(10,13,22,0.7)';
   ctx.beginPath();

@@ -1,9 +1,9 @@
 /**
  * Game pads, read from the browser's Gamepad API. Only pads with the standard layout (every Xbox, PlayStation and Switch pad
  * the browsers know) are used. In battle it is a twin-stick: the left stick drives (the tank heads where it points), the right
- * stick aims the turret, the right trigger (or the left one, or A) fires, the bumpers (or X / Y) switch weapons and START
- * pauses. The d-pad drives like the keyboard: up and down move, left and right turn. In the menus the d-pad or the left stick
- * moves, A presses, B goes back.
+ * stick aims the turret, the right trigger (or A) fires, the left trigger burns nitro while it is held, B jumps, the bumpers (or
+ * X / Y) switch weapons and START pauses. The d-pad drives like the keyboard: up and down move, left and right turn. In the menus
+ * the d-pad or the left stick moves, A presses, B goes back.
  */
 
 /** The parts of a browser Gamepad this needs, so that tests can make one up. */
@@ -30,7 +30,7 @@ const REPEAT_FIRST = 420;
 const REPEAT_NEXT = 120;
 
 /** What a pad press means: the buttons that act once, not while held. */
-export type PadPress = 'up' | 'down' | 'left' | 'right' | 'confirm' | 'back' | 'pause' | 'prevWeapon' | 'nextWeapon';
+export type PadPress = 'up' | 'down' | 'left' | 'right' | 'confirm' | 'back' | 'pause' | 'prevWeapon' | 'nextWeapon' | 'jump';
 
 const REPEATING: ReadonlySet<PadPress> = new Set<PadPress>(['up', 'down', 'left', 'right']);
 
@@ -51,6 +51,8 @@ export interface PadState {
   readonly throttle: number;
   readonly turn: number;
   readonly fire: boolean;
+  /** The left trigger: nitro while it is held. */
+  readonly nitro: boolean;
   /** What is down right now, for the presses. */
   readonly held: ReadonlySet<PadPress>;
 }
@@ -84,13 +86,16 @@ export function readPad(pad: PadLike): PadState | null {
   hold('pause', down(BUTTON.start));
   hold('prevWeapon', down(BUTTON.lb) || down(BUTTON.x));
   hold('nextWeapon', down(BUTTON.rb) || down(BUTTON.y));
+  // B goes back in a menu and jumps in a battle.
+  hold('jump', down(BUTTON.b));
   return {
     index: pad.index,
     move: readStick(lx, ly),
     aim: readStick(pad.axes[2] ?? 0, pad.axes[3] ?? 0),
     throttle: (down(BUTTON.up) ? 1 : 0) - (down(BUTTON.down) ? 1 : 0),
     turn: (down(BUTTON.right) ? 1 : 0) - (down(BUTTON.left) ? 1 : 0),
-    fire: down(BUTTON.rt, TRIGGER_LEVEL) || down(BUTTON.a) || down(BUTTON.lt, TRIGGER_LEVEL),
+    fire: down(BUTTON.rt, TRIGGER_LEVEL) || down(BUTTON.a),
+    nitro: down(BUTTON.lt, TRIGGER_LEVEL),
     held,
   };
 }
@@ -145,7 +150,7 @@ export class PadInput {
       for (const p of mem.next.keys()) if (!s.held.has(p)) mem.next.delete(p);
       mem.held = s.held;
       this.memory.set(s.index, mem);
-      const busy = s.held.size > 0 || s.fire || s.move.amount > 0 || s.aim.amount > 0 || s.throttle !== 0 || s.turn !== 0;
+      const busy = s.held.size > 0 || s.fire || s.nitro || s.move.amount > 0 || s.aim.amount > 0 || s.throttle !== 0 || s.turn !== 0;
       if (busy) {
         this.usedAt = now;
         active = s;

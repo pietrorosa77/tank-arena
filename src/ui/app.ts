@@ -1,5 +1,5 @@
 import { AudioEngine, type Sfx } from '../core/audio';
-import { controlsHelp, controlsHint, fitScheme, FLAG_GUIDE_KEY, isPadScheme, keysOf, padIndex, SOLO_KEYS, type KeySet } from '../core/controls';
+import { controlsHelp, controlsHint, fitScheme, FLAG_GUIDE_KEY, isPadScheme, keysOf, MOUSE_JUMP, padIndex, SOLO_KEYS, type KeySet } from '../core/controls';
 import { menuKey, PadInput, type PadEvent, type PadLike, type PadState } from '../core/gamepad';
 import { Haptics, type RumblePad } from '../core/haptics';
 import { Input } from '../core/input';
@@ -339,6 +339,7 @@ export class App implements AppApi {
       const t = this.playerOfPad(pad);
       if (t && press === 'prevWeapon') t.control.weaponDelta -= 1;
       else if (t && press === 'nextWeapon') t.control.weaponDelta += 1;
+      else if (t && press === 'jump') t.control.jump = true;
     }
   }
 
@@ -470,16 +471,21 @@ export class App implements AppApi {
       c.throttle = clampUnit((held(keys?.up) ? 1 : 0) - (held(keys?.down) ? 1 : 0) + (pad?.throttle ?? 0));
       c.turn = clampUnit((held(keys?.right) ? 1 : 0) - (held(keys?.left) ? 1 : 0) + (pad?.turn ?? 0));
       c.fire = held(keys?.fire) || !!pad?.fire || (solo && k.mouseDown);
+      c.nitro = held(keys?.nitro) || !!pad?.nitro || (solo && this.touch.nitroHeld);
       for (const p of presses) {
         if (keys?.prev.includes(p)) c.weaponDelta -= 1;
         else if (keys?.next.includes(p)) c.weaponDelta += 1;
+        else if (keys?.jump.includes(p) || (solo && p === MOUSE_JUMP)) c.jump = true;
         else if (solo) {
           const w = DIGITS.indexOf(p);
           if (w >= 0) c.selectWeapon = WEAPON_ORDER[w]!;
         }
       }
       if (solo && wheel) c.weaponDelta += wheel;
-      if (solo) c.weaponDelta += this.touch.takeWeaponTaps();
+      if (solo) {
+        c.weaponDelta += this.touch.takeWeaponTaps();
+        if (this.touch.takeJumpTaps() > 0) c.jump = true;
+      }
 
       // Driving.
       const moveStick = solo ? TouchControls.read(this.touch.move) : null;
