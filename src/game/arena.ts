@@ -47,11 +47,14 @@ export const blocksTank = (t: number): boolean => t === WALL || t === CRATE || t
 export const blocksShot = (t: number): boolean => t === WALL || t === CRATE;
 
 export function arenaSize(count: number): { cols: number; rows: number } {
-  if (count <= 2) return { cols: 30, rows: 22 };
-  if (count <= 4) return { cols: 36, rows: 26 };
-  if (count <= 6) return { cols: 44, rows: 32 };
-  return { cols: 50, rows: 36 };
+  if (count <= 2) return { cols: 44, rows: 32 };
+  if (count <= 4) return { cols: 54, rows: 38 };
+  if (count <= 6) return { cols: 66, rows: 46 };
+  return { cols: 76, rows: 54 };
 }
+
+/** How big an arena is next to the old four-tank one, for the layouts that scale their features with the room. */
+const roomScale = (a: Arena): number => (a.cols * a.rows) / 936;
 
 /** Picks the layout and theme of an arena from a preset id, or at random for 'random'. */
 export function resolveArena(presetId: string, seed: number): { layout: LayoutId; theme: ThemeId; name: string } {
@@ -190,7 +193,7 @@ function sprinkle(a: Arena, rng: Rng, bases: Cell[], t: number, chance: number, 
 }
 
 function mudPatches(a: Arena, rng: Rng, n: number): void {
-  for (let i = 0; i < n; i++) {
+  for (let i = 0; i < Math.round(n * roomScale(a)); i++) {
     const c = rng.int(2, a.cols - 3);
     const r = rng.int(2, a.rows - 3);
     fillCircle(a, c, r, rng.range(1.2, 2.4), MUD, FLOOR);
@@ -221,8 +224,8 @@ const LAYOUTS: Record<LayoutId, LayoutFn> = {
     for (const [c, r] of [[c0, r0], [c0 + fw - 2, r0], [c0, r0 + fh - 2], [c0 + fw - 2, r0 + fh - 2]] as const) fillRect(a, c, r, 2, 2, WALL);
     // Crates in the courtyard.
     fillRect(a, mc - 1, mr - 1, 2, 2, CRATE);
-    // L-shaped bunkers outside, mirrored.
-    const n = rng.int(3, 5);
+    // L-shaped bunkers outside, mirrored: more of them in a bigger arena, but fewer for its size, so there is room between them.
+    const n = Math.round(rng.int(3, 5) * Math.sqrt(roomScale(a)));
     for (let i = 0; i < n; i++) {
       const c = rng.int(3, Math.floor(cols / 2) - 3);
       const r = rng.int(3, Math.floor(rows / 2) - 3);
@@ -233,21 +236,21 @@ const LAYOUTS: Record<LayoutId, LayoutFn> = {
         mirror4(a, c, r + k, WALL);
       }
     }
-    sprinkle(a, rng, bases, CRATE, 0.035);
+    sprinkle(a, rng, bases, CRATE, 0.025);
     mudPatches(a, rng, 3);
   },
 
   maze(a, rng, bases) {
-    // Pillars every four tiles, and walls between some of them: corridors three tiles wide.
+    // Pillars every four tiles, and walls between some of them: corridors three tiles wide, with plenty of gaps to slip through.
     const step = 4;
     for (let r = step; r < a.rows - 1; r += step) {
       for (let c = step; c < a.cols - 1; c += step) {
         set(a, c, r, WALL);
-        if (rng.chance(0.42) && c + step < a.cols - 1) for (let k = 1; k < step; k++) set(a, c + k, r, rng.chance(0.15) ? CRATE : WALL);
-        if (rng.chance(0.42) && r + step < a.rows - 1) for (let k = 1; k < step; k++) set(a, c, r + k, rng.chance(0.15) ? CRATE : WALL);
+        if (rng.chance(0.32) && c + step < a.cols - 1) for (let k = 1; k < step; k++) set(a, c + k, r, rng.chance(0.15) ? CRATE : WALL);
+        if (rng.chance(0.32) && r + step < a.rows - 1) for (let k = 1; k < step; k++) set(a, c, r + k, rng.chance(0.15) ? CRATE : WALL);
       }
     }
-    sprinkle(a, rng, bases, CRATE, 0.02);
+    sprinkle(a, rng, bases, CRATE, 0.015);
     // Frozen puddles to slide on.
     mudPatches(a, rng, 4);
   },
@@ -257,12 +260,12 @@ const LAYOUTS: Record<LayoutId, LayoutFn> = {
     const islands: Cell[] = [...bases, { c: Math.floor(a.cols / 2), r: Math.floor(a.rows / 2) }];
     for (const b of bases) fillCircle(a, b.c, b.r, 4.6, FLOOR);
     fillCircle(a, a.cols / 2, a.rows / 2, 5, FLOOR);
-    const extra = rng.int(3, 6);
+    const extra = Math.round(rng.int(3, 6) * Math.sqrt(roomScale(a)) * 1.3);
     for (let i = 0; i < extra; i++) {
       const c = rng.int(4, a.cols - 5);
       const r = rng.int(4, a.rows - 5);
       islands.push({ c, r });
-      fillCircle(a, c, r, rng.range(2.5, 4), FLOOR);
+      fillCircle(a, c, r, rng.range(3, 5), FLOOR);
     }
     // Bridges: a spanning tree over the islands, each joined to the nearest one already joined.
     const joined = [islands[0]!];
@@ -285,14 +288,15 @@ const LAYOUTS: Record<LayoutId, LayoutFn> = {
       bridge(a, from, bestJ);
       joined.push(from);
     }
-    // A couple of extra bridges for loops.
-    for (let i = 0; i < 2; i++) bridge(a, rng.pick(islands), rng.pick(islands));
-    sprinkle(a, rng, bases, CRATE, 0.05);
-    sprinkle(a, rng, bases, WALL, 0.02);
+    // Extra bridges for loops, so that an island can be left by more than one way.
+    const loops = Math.max(2, Math.round(Math.sqrt(roomScale(a)) * 2));
+    for (let i = 0; i < loops; i++) bridge(a, rng.pick(islands), rng.pick(islands));
+    sprinkle(a, rng, bases, CRATE, 0.035);
+    sprinkle(a, rng, bases, WALL, 0.012);
   },
 
   rubble(a, rng, bases) {
-    const clusters = Math.floor((a.cols * a.rows) / 40);
+    const clusters = Math.floor((a.cols * a.rows) / 58);
     for (let i = 0; i < clusters; i++) {
       const c = rng.int(2, a.cols - 3);
       const r = rng.int(2, a.rows - 3);
@@ -318,8 +322,9 @@ const LAYOUTS: Record<LayoutId, LayoutFn> = {
   },
 
   pillars(a, rng, bases) {
-    for (let r = 3; r < a.rows - 3; r += 5) {
-      for (let c = 3; c < a.cols - 3; c += 5) {
+    // Pillars every six tiles: wide lanes between them.
+    for (let r = 3; r < a.rows - 3; r += 6) {
+      for (let c = 3; c < a.cols - 3; c += 6) {
         if (nearBase(bases, c, r, 3)) continue;
         const roll = rng.next();
         if (roll < 0.6) fillRect(a, c, r, 2, 2, WALL);
@@ -328,8 +333,8 @@ const LAYOUTS: Record<LayoutId, LayoutFn> = {
       }
     }
     // A pool of lava (or whatever the theme has) in the middle.
-    fillCircle(a, a.cols / 2 - 0.5, a.rows / 2 - 0.5, 2.2, LIQUID);
-    sprinkle(a, rng, bases, CRATE, 0.025);
+    fillCircle(a, a.cols / 2 - 0.5, a.rows / 2 - 0.5, 2.2 + Math.sqrt(roomScale(a)) * 0.6, LIQUID);
+    sprinkle(a, rng, bases, CRATE, 0.018);
     mudPatches(a, rng, 3);
   },
 
@@ -340,7 +345,7 @@ const LAYOUTS: Record<LayoutId, LayoutFn> = {
     const span = vertical ? a.cols : a.rows;
     let pos = span / 2 + rng.range(-2, 2);
     const bridges = new Set<number>();
-    const nb = rng.int(3, 4);
+    const nb = Math.round(rng.int(3, 4) * Math.sqrt(roomScale(a)));
     for (let i = 0; i < nb; i++) bridges.add(Math.floor(((i + 0.5) * len) / nb) + rng.int(-1, 1));
     for (let k = 1; k < len - 1; k++) {
       pos = clamp(pos + rng.range(-0.8, 0.8), span / 2 - 4, span / 2 + 4);
@@ -353,14 +358,14 @@ const LAYOUTS: Record<LayoutId, LayoutFn> = {
       }
     }
     // Rocky outcrops.
-    const rocks = Math.floor((a.cols * a.rows) / 70);
+    const rocks = Math.floor((a.cols * a.rows) / 95);
     for (let i = 0; i < rocks; i++) {
       const c = rng.int(2, a.cols - 3);
       const r = rng.int(2, a.rows - 3);
       if (nearBase(bases, c, r, 4)) continue;
       fillCircle(a, c, r, rng.range(0.7, 1.8), WALL, FLOOR);
     }
-    sprinkle(a, rng, bases, CRATE, 0.03);
+    sprinkle(a, rng, bases, CRATE, 0.022);
     mudPatches(a, rng, 3);
   },
 };

@@ -6,7 +6,7 @@ import { CHICKEN_BOOST_TIME, FENCE_DOWN_TIME, GEN_HP, KEY_LOCK_TIME, KILL_SHIELD
 import { Match, STEP, type MatchSetup } from '../src/game/match';
 import type { Tank } from '../src/game/tank';
 
-/** Three tanks driven by nobody (people who do not touch the keys), so that a test can place them as it likes. */
+/** Three tanks driven by nobody (people who do not touch the keys), so that a test can place them as it likes. No towers or hazards unless asked for. */
 const idle = (over: Partial<MatchSetup> = {}): Match =>
   new Match({
     seed: 31,
@@ -15,6 +15,8 @@ const idle = (over: Partial<MatchSetup> = {}): Match =>
     players: [0, 1, 2].map((c) => ({ name: `P${c}`, model: 'bulldog', color: c })),
     difficulty: 1,
     lives: 3,
+    towers: false,
+    hazards: false,
     ...over,
   });
 

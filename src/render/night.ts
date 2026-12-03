@@ -10,6 +10,8 @@ import { clamp, type Vec2 } from '../core/math';
 import { hashInts } from '../core/rng';
 import { blocksTank, LIQUID, TILE, WALL, type Arena } from '../game/arena';
 import { PICKUP_INFO, WEAPONS } from '../game/data';
+import { laserArm, PLASMA_COLOR, PLASMA_SPLASH } from '../game/hazards';
+import { LASER_COLOR, SENTRY_COLOR } from './hazardArt';
 import type { Cam, MatchView } from './view';
 
 /** How dark it is where no light reaches: 0 would be day and 1 pitch black. */
@@ -143,6 +145,20 @@ export class NightLayer {
       }
     }
     for (const ch of m.chickens) if (ch.alive) glow(ch.x, ch.y, 40, 0.5);
+    for (const l of m.lasers) {
+      glow(l.x, l.y, 80, 0.65, LASER_COLOR, 0.35);
+      for (let k = 0; k < l.arms; k++) {
+        const arm = laserArm(l, k);
+        for (let d = 50; d < l.reach[k]!; d += 55) glow(l.x + Math.cos(arm) * d, l.y + Math.sin(arm) * d, 70, 0.55, LASER_COLOR, 0.3);
+      }
+    }
+    for (const u of m.turrets) {
+      if (!u.alive) continue;
+      const color = u.team >= 0 ? m.tanks[u.team]!.color : u.kind === 'plasma' ? PLASMA_COLOR : SENTRY_COLOR;
+      glow(u.x, u.y, 75, 0.55, color, 0.25);
+      if (m.turretAlert(u)) glow(u.x, u.y, 110, 0.5, '#ff4646', 0.25);
+      if (u.recoil > 0.5) glow(u.x + Math.cos(u.angle) * 30, u.y + Math.sin(u.angle) * 30, 110, 0.85, '#fff2b0', 0.35);
+    }
     if (m.raidKey?.state === 'loose') glow(m.raidKey.x, m.raidKey.y, 75, 0.75, '#ffd36e', 0.35);
     for (const t of m.tanks) {
       const b = m.baseOf(t.id);
@@ -177,8 +193,8 @@ export class NightLayer {
       if (lit) glow(mine.x, mine.y, 22, 0.6, '#ff3030', 0.4);
     }
     for (const p of m.projectiles) {
-      if (p.weapon === 'mortar') glow(p.tx, p.ty, WEAPONS.mortar.splash, 0.25, '#ff5050', 0.15);
-      glow(p.x, p.y, p.weapon === 'flamer' ? 70 : 45, 0.6, WEAPONS[p.weapon].color, 0.3);
+      if (p.weapon === 'mortar') glow(p.tx, p.ty, p.plasma ? PLASMA_SPLASH : WEAPONS.mortar.splash, 0.25, p.plasma ? PLASMA_COLOR : '#ff5050', 0.15);
+      glow(p.x, p.y, p.weapon === 'flamer' ? 70 : 45, 0.6, p.tint ?? WEAPONS[p.weapon].color, 0.3);
     }
     view.fx.forEachLight((x, y, r, a, color) => glow(x, y, r, a, color, 0.35));
 

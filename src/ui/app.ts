@@ -9,7 +9,7 @@ import { WEAPON_ORDER } from '../game/data';
 import { Match, STEP, type MatchSetup } from '../game/match';
 import { assistAim } from '../game/aim';
 import { steerTo, type Tank } from '../game/tank';
-import { MatchView, type AimInfo } from '../render/view';
+import { MatchView, VIEW_ZOOM, type AimInfo } from '../render/view';
 import { clear } from './dom';
 import { flagGuideScreen, helpScreen } from './help';
 import { focusFirst, navigate } from './nav';
@@ -245,6 +245,7 @@ export class App implements AppApi {
   private prepareView(v: MatchView, played: boolean): void {
     v.shakeOn = played && this.cfg.shake;
     v.night = this.cfg.night || this.nightParam;
+    v.zoomFactor = VIEW_ZOOM[this.cfg.view];
     v.onImpact = played ? (tank, amount) => this.haptics.impact(this.padOf(tank), amount) : null;
   }
 

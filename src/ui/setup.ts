@@ -253,7 +253,16 @@ export function setupScreen(app: AppApi, humans?: number): Screen {
       save();
       app.sfx('move');
     },
-    (cell) => cell.append(prefs.defences ? 'ON (key, fences, shields)' : 'OFF (open flags)'),
+    (cell) => cell.append(prefs.defences ? 'ON (key, fences, shields, towers)' : 'OFF (open flags)'),
+  );
+  const hazards = optionRow(
+    'Arena hazards',
+    () => {
+      prefs.hazards = !prefs.hazards;
+      save();
+      app.sfx('move');
+    },
+    (cell) => cell.append(prefs.hazards ? 'ON (lasers, plasma, cannons)' : 'OFF (a clear field)'),
   );
   const night = optionRow(
     'Time of day',
@@ -275,6 +284,7 @@ export function setupScreen(app: AppApi, humans?: number): Screen {
         difficulty: prefs.difficulty,
         lives: prefs.lives,
         defences: prefs.defences,
+        hazards: prefs.hazards,
       },
       active().map((p) => ({ controls: p.controls, aim: p.aim })),
     );
@@ -305,6 +315,7 @@ export function setupScreen(app: AppApi, humans?: number): Screen {
         diff.row,
         lives.row,
         defences.row,
+        hazards.row,
         night.row,
       ),
     ),

@@ -113,4 +113,16 @@ describe('settings', () => {
     expect(saved.night).toBe(true);
     expect(saved.rumble).toBe(false);
   });
+
+  it('has the wide view and the arena hazards on by default, keeps what was saved, and mends what is not valid', () => {
+    const d = loadSettings(null);
+    expect(d.view).toBe('wide');
+    expect(d.setup.hazards).toBe(true);
+    const saved = loadSettings({ getItem: () => JSON.stringify({ view: 'close', setup: { hazards: false } }) });
+    expect(saved.view).toBe('close');
+    expect(saved.setup.hazards).toBe(false);
+    const broken = loadSettings({ getItem: () => JSON.stringify({ view: 'huge', setup: { hazards: 'yes' } }) });
+    expect(broken.view).toBe('wide');
+    expect(broken.setup.hazards).toBe(true);
+  });
 });

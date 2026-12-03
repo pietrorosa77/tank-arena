@@ -1,8 +1,10 @@
 import type { AudioEngine, Sfx } from '../core/audio';
 import { clamp, damp } from '../core/math';
+import type { ViewRange } from '../core/storage';
 import type { TouchControls } from '../core/touch';
 import { LIQUID, TILE } from '../game/arena';
 import { PICKUP_INFO, WEAPONS, type WeaponId } from '../game/data';
+import { PLASMA_COLOR, PLASMA_SPLASH } from '../game/hazards';
 import type { Match, MatchEvent, Pickup } from '../game/match';
 import type { Tank } from '../game/tank';
 import { ArenaCanvas } from './arenaArt';
@@ -12,7 +14,11 @@ import { drawPlayerHud, drawSharedHud } from './hud';
 import { splitLayout, viewScale, type Rect } from './layout';
 import { NightLayer } from './night';
 import { drawDefenceLabels, drawDefencesAir, drawDefencesGround, KEY_COLOR } from './defenceArt';
+import { drawHazardLabels, drawHazardsAir, drawHazardsGround } from './hazardArt';
 import { drawFlag, drawTank } from './tankArt';
+
+/** How much the camera zooms for each view range: below 1 shows more of the arena. */
+export const VIEW_ZOOM: Record<ViewRange, number> = { close: 1, normal: 0.85, wide: 0.72 };
 
 export interface Message {
   text: string;
@@ -82,6 +88,8 @@ export class MatchView {
   private trackDist = new Map<number, number>();
   private smokeT = 0;
   shakeOn = true;
+  /** How much the camera zooms (below 1 shows more of the arena): the player's View range. */
+  zoomFactor = 1;
   /** Battle in the dark: only how it looks changes, so it can be switched in the middle of one. */
   night = false;
   private nightLayer: NightLayer | null = null;
@@ -146,6 +154,7 @@ export class MatchView {
       if (p.weapon === 'rockets' && Math.random() < 0.6) this.fx.trail(p.x, p.y, '#bbb');
       if (p.weapon === 'frost' && Math.random() < 0.4) this.fx.trail(p.x, p.y, '#cff4ff');
       if (p.weapon === 'flamer') this.fx.fire(p.x, p.y, p.vx * 0.1, p.vy * 0.1);
+      if (p.plasma && Math.random() < 0.5) this.fx.trail(p.x, p.y - Math.sin(Math.PI * (p.t / p.dur)) * 90, PLASMA_COLOR);
     }
 
     const s = this.shakeOn ? this.fx.shake : 0;
@@ -275,6 +284,23 @@ export class MatchView {
         this.fx.sparks(e.x, e.y, '#e0a8ff', 10, 240);
         this.sound('ricochet', e.x, e.y);
         break;
+      case 'turret':
+        if (e.action === 'shot') {
+          const color = e.team >= 0 ? m.tanks[e.team]!.color : e.kind === 'plasma' ? PLASMA_COLOR : '#ffb27a';
+          this.fx.muzzle(e.x + Math.cos(e.angle) * 26, e.y + Math.sin(e.angle) * 26, e.angle, color, 1);
+          this.sound(e.kind === 'plasma' && e.team < 0 ? 'mortar' : 'cannon', e.x, e.y);
+        } else if (e.action === 'up') this.fx.sparks(e.x, e.y, '#9fe8ff', 10, 160);
+        break;
+      case 'hazard':
+        if (e.kind === 'laser') {
+          this.fx.sparks(e.x, e.y, '#ff6a7a', 5, 220);
+          this.sound('zap', e.x, e.y);
+          this.impact(e.tank, 2.5);
+        } else {
+          this.fx.sparks(e.x, e.y, PLASMA_COLOR, 6, 200);
+          this.impact(e.tank, 5);
+        }
+        break;
       case 'fence':
         if (humans.length) this.audio?.play(e.up ? 'back' : 'select');
         break;
@@ -364,6 +390,15 @@ export class MatchView {
       case 'chicken':
         if (e.tank === me) c.say('Chicken rescued! Turbo bonus.', KEY_COLOR);
         break;
+      case 'turret':
+        if (e.action === 'down') {
+          if (e.by === me) c.say(e.team >= 0 ? `You wrecked ${m.tanks[e.team]!.name}'s tower` : 'You wrecked a turret of the arena', '#ffd23f');
+          else if (e.team === me) c.say('One of your towers was wrecked', '#ff6b6b');
+        } else if (e.action === 'up' && e.team === me) c.say('Your tower is back', '#5dff9a');
+        break;
+      case 'hazard':
+        if (e.tank === me) c.say(e.kind === 'laser' ? 'Burned by a laser: get out of the beam!' : 'Plasma! Get out of the blast!', e.kind === 'laser' ? '#ff6b7b' : '#d9a0ff');
+        break;
       case 'generator':
         if (e.by === me) c.say(e.left ? `Generator destroyed: ${e.left} left` : 'Both generators down!', '#6fe6ff');
         else if (e.team === me) c.say(`Your shield generator was destroyed`, '#ff6b6b');
@@ -424,7 +459,7 @@ export class MatchView {
 
   private renderCam(ctx: CanvasRenderingContext2D, c: Cam, w: number, h: number, aim: AimInfo): void {
     const a = this.match.arena;
-    c.zoom = clamp(viewScale(w, h, this.cams.length) * 0.95, 0.4, 1.5);
+    c.zoom = clamp(viewScale(w, h, this.cams.length) * 0.95 * this.zoomFactor, 0.3, 1.5);
     // Keep the camera inside the arena (or centre a small arena).
     const halfW = w / 2 / c.zoom;
     const halfH = h / 2 / c.zoom;
@@ -461,6 +496,7 @@ export class MatchView {
     this.drawLiquidShimmer(ctx, v);
     this.drawBases(ctx);
     drawDefencesGround(ctx, m, v, this.time);
+    drawHazardsGround(ctx, m, v, this.time);
     this.drawMines(ctx, cam.player);
     for (const p of m.pickups) if (inView(p, v)) this.drawPickup(ctx, p);
     this.fx.drawUnder(ctx);
@@ -520,6 +556,7 @@ export class MatchView {
     }
 
     drawDefencesAir(ctx, m, v, this.time);
+    drawHazardsAir(ctx, m, v, this.time);
     for (const p of m.projectiles) this.drawProjectile(ctx, p);
     this.fx.drawOver(ctx);
   }
@@ -529,6 +566,7 @@ export class MatchView {
     const m = this.match;
     // Energy bars and names over the tanks, and what each base needs.
     drawDefenceLabels(ctx, m, v, cam.player, this.time);
+    drawHazardLabels(ctx, m, v, cam.player, this.time);
     for (const t of m.tanks) if (t.alive && inView(t, v)) this.drawTankLabel(ctx, t);
 
     const me = cam.player >= 0 ? m.tanks[cam.player]! : null;
@@ -704,6 +742,7 @@ export class MatchView {
 
   private drawProjectile(ctx: CanvasRenderingContext2D, p: Match['projectiles'][number]): void {
     const w = WEAPONS[p.weapon];
+    const color = p.tint ?? w.color;
     const ang = Math.atan2(p.vy, p.vx);
     switch (p.weapon) {
       case 'flamer':
@@ -711,17 +750,35 @@ export class MatchView {
       case 'mortar': {
         const k = p.t / p.dur;
         const lift = Math.sin(Math.PI * k) * 90;
+        const splash = p.plasma ? PLASMA_SPLASH : w.splash;
         // The landing spot, then the shadow, then the shell up in the air.
-        ctx.strokeStyle = `rgba(255,80,80,${0.4 + 0.4 * k})`;
-        ctx.lineWidth = 2;
+        ctx.strokeStyle = p.plasma ? rgba(PLASMA_COLOR, 0.45 + 0.45 * k) : `rgba(255,80,80,${0.4 + 0.4 * k})`;
+        ctx.lineWidth = p.plasma ? 3 : 2;
         ctx.beginPath();
-        ctx.arc(p.tx, p.ty, w.splash * (1 - k * 0.4), 0, Math.PI * 2);
+        ctx.arc(p.tx, p.ty, splash * (1 - k * 0.4), 0, Math.PI * 2);
         ctx.stroke();
+        if (p.plasma) {
+          ctx.fillStyle = rgba(PLASMA_COLOR, 0.08 + 0.12 * k);
+          ctx.beginPath();
+          ctx.arc(p.tx, p.ty, splash * (1 - k * 0.4), 0, Math.PI * 2);
+          ctx.fill();
+        }
         ctx.fillStyle = 'rgba(0,0,0,0.3)';
         ctx.beginPath();
         ctx.arc(p.x, p.y, 5, 0, Math.PI * 2);
         ctx.fill();
-        ctx.fillStyle = w.color;
+        if (p.plasma) {
+          const g = ctx.createRadialGradient(p.x, p.y - lift, 1, p.x, p.y - lift, 15);
+          g.addColorStop(0, '#ffffff');
+          g.addColorStop(0.35, rgba(PLASMA_COLOR, 0.95));
+          g.addColorStop(1, rgba(PLASMA_COLOR, 0));
+          ctx.fillStyle = g;
+          ctx.beginPath();
+          ctx.arc(p.x, p.y - lift, 15, 0, Math.PI * 2);
+          ctx.fill();
+          return;
+        }
+        ctx.fillStyle = color;
         ctx.beginPath();
         ctx.arc(p.x, p.y - lift, 6 + lift / 30, 0, Math.PI * 2);
         ctx.fill();
@@ -761,7 +818,7 @@ export class MatchView {
       default: {
         const len = p.weapon === 'minigun' ? 7 : 10;
         const width = p.weapon === 'minigun' ? 2 : 4;
-        ctx.strokeStyle = w.color;
+        ctx.strokeStyle = color;
         ctx.lineWidth = width;
         ctx.lineCap = 'round';
         ctx.beginPath();

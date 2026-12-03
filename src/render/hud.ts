@@ -7,6 +7,8 @@ import type { Tank } from '../game/tank';
 import { drawArenaMap } from './arenaArt';
 import { healthColor, rgba } from './color';
 import { drawKeyIcon, KEY_COLOR } from './defenceArt';
+import { LASER_COLOR, SENTRY_COLOR } from './hazardArt';
+import { laserArm, PLASMA_COLOR } from '../game/hazards';
 import type { SplitLayout } from './layout';
 import type { AimInfo, Cam, MatchView } from './view';
 
@@ -392,6 +394,26 @@ function drawMinimap(ctx: CanvasRenderingContext2D, view: MatchView, x: number, 
   }
   ctx.fillStyle = '#fff';
   for (const ch of m.chickens) if (ch.alive) ctx.fillRect(x + ch.x * sx - 1, y + ch.y * sy - 1, 2, 2);
+  // Lasers (with their beams turning), cannons and plasma launchers, and the towers of the bases in the colour of their owners.
+  ctx.lineWidth = 1;
+  for (const l of m.lasers) {
+    ctx.strokeStyle = rgba(LASER_COLOR, 0.65);
+    for (let k = 0; k < l.arms; k++) {
+      const arm = laserArm(l, k);
+      ctx.beginPath();
+      ctx.moveTo(x + l.x * sx, y + l.y * sy);
+      ctx.lineTo(x + (l.x + Math.cos(arm) * l.reach[k]!) * sx, y + (l.y + Math.sin(arm) * l.reach[k]!) * sy);
+      ctx.stroke();
+    }
+    ctx.fillStyle = LASER_COLOR;
+    ctx.fillRect(x + l.x * sx - 2, y + l.y * sy - 2, 4, 4);
+  }
+  for (const u of m.turrets) {
+    if (!u.alive) continue;
+    ctx.fillStyle = u.team >= 0 ? m.tanks[u.team]!.color : u.kind === 'plasma' ? PLASMA_COLOR : SENTRY_COLOR;
+    const size = u.team >= 0 ? 3 : 4.5;
+    ctx.fillRect(x + u.x * sx - size / 2, y + u.y * sy - size / 2, size, size);
+  }
   const key = m.raidKey;
   ctx.fillStyle = 'rgba(160,220,255,0.6)';
   for (const b of m.bumpers) ctx.fillRect(x + b.x * sx - 1, y + b.y * sy - 1, 2, 2);

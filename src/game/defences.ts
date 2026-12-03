@@ -1,6 +1,8 @@
 import { clamp, type Vec2 } from '../core/math';
 import type { Rng } from '../core/rng';
-import { blocksTank, connectRaidApproaches, CRATE, CRATE_HP, FLOOR, MUD, TILE, tileCentre, WALL, type Arena } from './arena';
+import { blocksTank, connectRaidApproaches, CRATE, CRATE_HP, FLOOR, TILE, tileCentre, WALL, type Arena } from './arena';
+import { canPlug, DIRECTIONS, openSpots, pick } from './placement';
+import { planHazards, planTowers } from './hazards';
 
 export const FENCE_DOWN_TIME = 45;
 export const KEY_LOCK_TIME = 30;
@@ -13,8 +15,6 @@ export const KEY_R = 13;
 export const CHICKEN_R = 9;
 export const CHICKEN_BOOST_TIME = 7;
 export const BUMPER_R = 22;
-
-const DIRECTIONS = [[1, 0], [0, 1], [-1, 0], [0, -1]] as const;
 
 /** A crate that may hold the key, with a free tile beside it to shoot it from. */
 export interface KeyCache extends Vec2 {
@@ -83,41 +83,6 @@ export function ringRadius(a: Arena): number {
   return clamp(min * 0.42, TILE * 2.8, TILE * 4.6);
 }
 
-/** Open tile centres in the shared part of the arena. */
-function openSpots(a: Arena, ground: Uint8Array, roomy: boolean): Vec2[] {
-  const out: Vec2[] = [];
-  const open = (c: number, r: number) => {
-    if (c < 0 || r < 0 || c >= a.cols || r >= a.rows) return false;
-    const i = r * a.cols + c;
-    const t = a.grid[i]!;
-    // Around a bumper, all of it must be shared ground: next to a fence it could plug the gap that leads to a pocket.
-    return (t === FLOOR || t === MUD) && (!roomy || ground[i] === 1);
-  };
-  for (let r = 1; r < a.rows - 1; r++) {
-    for (let c = 1; c < a.cols - 1; c++) {
-      const i = r * a.cols + c;
-      if (!ground[i] || (roomy && !open(c, r))) continue;
-      // A bumper needs open ground two tiles all around, so that it never stands in a corridor.
-      if (roomy) {
-        let ok = true;
-        for (let dr = -2; dr <= 2 && ok; dr++) for (let dc = -2; dc <= 2 && ok; dc++) if (!open(c + dc, r + dr)) ok = false;
-        if (!ok) continue;
-      }
-      out.push(tileCentre(a, i));
-    }
-  }
-  return out;
-}
-
-/** Picks a spot at least `apart` from everything already placed. */
-function pick<T extends Vec2>(rng: Rng, spots: readonly T[], taken: Vec2[], apart: number): T | null {
-  const free = spots.filter((s) => taken.every((t) => Math.hypot(t.x - s.x, t.y - s.y) >= apart));
-  if (!free.length) return null;
-  const s = rng.pick(free);
-  taken.push(s);
-  return s;
-}
-
 /** Plan a clear drive to each lock and two distinct shooting lanes to the generators. */
 function placeDefences(a: Arena, avoid: Uint8Array): { defences: Defence[]; drives: Vec2[] } {
   const ringR = ringRadius(a);
@@ -149,28 +114,9 @@ function placeDefences(a: Arena, avoid: Uint8Array): { defences: Defence[]; driv
   return { defences, drives };
 }
 
-/** The eight tiles around a tile, in order: each is next to the one before it. */
-const RING = [[1, 0], [1, 1], [0, 1], [-1, 1], [-1, 0], [-1, -1], [0, -1], [1, -1]] as const;
-
-/**
- * Whether a crate can stand on this tile without cutting any route: the shared ground around it must be one unbroken arc, so
- * that whatever drove past it can still drive round it.
- */
-function canPlug(a: Arena, ground: Uint8Array, c: number, r: number): boolean {
-  const free = (k: number) => ground[(r + RING[k]![1]) * a.cols + c + RING[k]![0]];
-  let runs = 0;
-  let count = 0;
-  for (let k = 0; k < RING.length; k++) {
-    if (!free(k)) continue;
-    count++;
-    if (!free((k + RING.length - 1) % RING.length)) runs++;
-  }
-  return count === RING.length || runs === 1;
-}
-
 /** At least how many crates can hold the key: a bigger arena has more, so that finding it takes a real search. */
 function hidingPlaces(a: Arena): number {
-  return clamp(Math.round((a.cols * a.rows) / 32), 16, 56);
+  return clamp(Math.round((a.cols * a.rows) / 60), 16, 44);
 }
 
 /**
@@ -209,29 +155,41 @@ function placeCaches(a: Arena, rng: Rng, ground: Uint8Array, avoid: Uint8Array, 
   return caches;
 }
 
-/** Place the raid objectives and the independent arena bonuses. */
-export function planDefences(a: Arena, rng: Rng, enabled: boolean) {
+/** Place the raid objectives, the hazards of the arena and the independent arena bonuses. */
+export function planDefences(a: Arena, rng: Rng, enabled: boolean, hazards = true, towers = true) {
   const avoid = new Uint8Array(a.grid.length);
   const { defences, drives } = enabled ? placeDefences(a, avoid) : { defences: [], drives: [] };
   const raidGround = enabled ? connectRaidApproaches(a, drives, defences.map((d) => d.lock), avoid) : a.reach;
   const taken: Vec2[] = [...a.bases, ...defences.map((d) => d.lock)];
   const keyCaches = enabled ? placeCaches(a, rng, raidGround, avoid, taken) : [];
+
+  // Lasers, plasma launchers and cannons out in the open, never on a hiding crate or the tile beside it, and towers on every base.
+  let ids = 0;
+  const nextId = () => ids++;
+  const reserved = new Set<number>();
+  for (const c of keyCaches) {
+    reserved.add(c.tile);
+    reserved.add(Math.floor(c.approach.y / TILE) * a.cols + Math.floor(c.approach.x / TILE));
+  }
+  const arena = hazards ? planHazards(a, rng, raidGround, taken, defences.map((d) => d.lock), reserved, nextId) : { lasers: [], turrets: [] };
+  const turrets = [...arena.turrets, ...(towers ? planTowers(a, defences, nextId) : [])];
+
   const neutral = openSpots(a, raidGround, false);
   const roomy = openSpots(a, raidGround, true);
+  const tiles = a.cols * a.rows;
 
   const bumpers: Bumper[] = [];
-  const wanted = 4 + Math.floor(a.bases.length / 2);
-  for (let i = 0; i < wanted; i++) {
+  for (let i = 0; i < clamp(Math.round(tiles / 200), 5, 20); i++) {
     const s = pick(rng, roomy, taken, TILE * 4);
     if (s) bumpers.push({ x: s.x, y: s.y, r: BUMPER_R, flash: 0 });
   }
 
   const chickens: Chicken[] = [];
-  for (let i = 0; i < Math.min(4, a.bases.length); i++) {
+  for (let i = 0; i < clamp(Math.round(tiles / 420), 3, 10); i++) {
     const s = pick(rng, neutral, taken, TILE * 2);
     if (s) chickens.push({ ...s, angle: rng.range(0, Math.PI * 2), alive: true, turnT: 0, step: 0 });
   }
-  return { defences, bumpers, chickens, keyCaches, raidGround };
+  return { defences, bumpers, chickens, keyCaches, raidGround, lasers: arena.lasers, turrets };
 }
 
 /** Moves a chicken: it pecks about, and runs from tanks that come close. It never enters a fence or a wall. */

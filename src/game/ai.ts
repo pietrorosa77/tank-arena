@@ -3,15 +3,18 @@ import { Rng } from '../core/rng';
 import { blocksShot, clearPath, CRATE, findPath, lineOfSight, TILE, tileAt } from './arena';
 import { FLAG_LOCK_TIME, WEAPONS, type WeaponId } from './data';
 import type { Generator, KeyCache } from './defences';
+import type { Turret } from './hazards';
 import type { Match } from './match';
 import { steerTo, type Tank } from './tank';
 
 type GoalKind = 'home' | 'chase' | 'return' | 'pickup' | 'flag' | 'task' | 'hunt' | 'defend' | 'roam';
 
-type Objective = { kind: 'cache'; target: KeyCache } | { kind: 'generator'; target: Generator; team: number };
+type Objective = { kind: 'cache'; target: KeyCache } | { kind: 'generator'; target: Generator; team: number } | { kind: 'turret'; target: Turret };
 
 // Close enough to hit a small stationary target with the cannon's spread.
 const OBJECTIVE_RANGE = 440;
+/** Where to stand to shoot a turret: the cannon still hits from here, and a base's towers (360) cannot hit back. */
+const SIEGE_RANGE = 400;
 
 /** How each difficulty plays: aiming error (rad), reaction time (s), how much it leads a moving target, thinking interval (s). */
 const SKILL = [
@@ -55,7 +58,7 @@ export class TankAI {
     this.tankId = tankId;
     this.rng = new Rng(seed);
     this.aggression = this.rng.range(0.35, 0.85);
-    this.curiosity = this.rng.range(0.25, 0.55);
+    this.curiosity = this.rng.range(0.4, 0.75);
   }
 
   update(m: Match, t: Tank, dt: number): void {
@@ -79,14 +82,17 @@ export class TankAI {
       this.think(m, t);
     }
 
+    // A laser beam coming over us, or a plasma orb coming down, comes before everything: get out of the way.
+    const flee = m.hazardEscape(t);
     const objective = this.objective;
-    if (objective && this.objectiveAvailable(m, objective) && this.canShootObjective(m, t, objective.target, objective.kind === 'cache' ? objective.target.tile : undefined)) {
+    if (flee === null && objective && this.objectiveAvailable(m, objective) && this.canShootObjective(m, t, objective.target, objective.kind === 'cache' ? objective.target.tile : undefined)) {
       this.shootObjective(t, objective.target);
       return;
     }
 
     const target = this.pickTarget(m, t);
-    this.drive(m, t, target, dt);
+    if (flee !== null) steerTo(t, flee, 1, true);
+    else this.drive(m, t, target, dt);
     this.aimAndFire(m, t, target);
   }
 
@@ -142,12 +148,26 @@ export class TankAI {
       return false;
     };
 
-    // A bot holding the key commits to an enemy lock and follows through on its own breach.
+    // A bot holding the key commits to an enemy lock, takes out that base's towers from beyond their reach on the way, and follows
+    // through on its own breach.
     if (key?.state === 'carried' && key.tank === t.id) {
-      const lock = nearest(m.defences.filter((d) => d.team !== t.id && m.fenceUp(d.team)).map((d) => d.lock), t, Infinity);
-      if (lock) return set('task', lock);
+      const base = m.defences
+        .filter((d) => d.team !== t.id && m.fenceUp(d.team))
+        .sort((p, q) => Math.hypot(p.lock.x - t.x, p.lock.y - t.y) - Math.hypot(q.lock.x - t.x, q.lock.y - t.y))[0];
+      if (base) {
+        const tower = t.armour > t.maxArmour * 0.35 ? nearest(m.turrets.filter((u) => u.alive && u.team === base.team), t, Infinity) : null;
+        if (tower) return set('task', this.siegePoint(tower, t), -1, { kind: 'turret', target: tower });
+        return set('task', base.lock);
+      }
     }
     if (key?.state === 'inserted' && key.by === t.id && attackLock(key.team)) return;
+
+    // A turret that is hitting us: unless it is a fight with a tank, or the way to a flag is open, shoot it from where it cannot hit back.
+    const flagOpen = m.defences.some((d) => d.team !== t.id && !m.fenceUp(d.team) && m.flags[d.team]!.state !== 'carried');
+    const threat = this.turretThreat(m, t);
+    if (threat && !flagOpen && t.armour > t.maxArmour * 0.4 && !enemies.some((o) => near(o) < 320)) {
+      return set('task', this.siegePoint(threat, t), -1, { kind: 'turret', target: threat });
+    }
 
     // 3. Grab anything lying right next to us.
     const handy = m.pickups.find((p) => near(p) < 150 && this.wants(t, p.kind, p.weapon));
@@ -362,9 +382,32 @@ export class TankAI {
   // -------------------------------------------------------------------------------------------------------------------
 
   private objectiveAvailable(m: Match, obj: Objective): boolean {
+    if (obj.kind === 'turret') return obj.target.alive;
     return obj.kind === 'cache'
       ? m.raidKey?.state === 'hidden' && m.arena.grid[obj.target.tile] === CRATE
       : obj.target.alive && m.generatorsExposed(obj.team);
+  }
+
+  /** The nearest turret that is hitting this tank now (not one of the base it belongs to). */
+  private turretThreat(m: Match, t: Tank): Turret | null {
+    let best: Turret | null = null;
+    let bestD = Infinity;
+    for (const u of m.turrets) {
+      if (u.team === t.id || !m.turretCanHit(u, t)) continue;
+      const d = Math.hypot(u.x - t.x, u.y - t.y);
+      if (d < bestD) {
+        bestD = d;
+        best = u;
+      }
+    }
+    return best;
+  }
+
+  /** Where to drive to shoot a turret: on the way from here, but no closer than a safe distance from it. */
+  private siegePoint(u: Turret, t: Tank): Vec2 {
+    const angle = Math.atan2(t.y - u.y, t.x - u.x);
+    const dist = Math.min(Math.hypot(t.x - u.x, t.y - u.y), SIEGE_RANGE);
+    return { x: u.x + Math.cos(angle) * dist, y: u.y + Math.sin(angle) * dist };
   }
 
   private canShootObjective(m: Match, t: Tank, target: Vec2, crate?: number): boolean {

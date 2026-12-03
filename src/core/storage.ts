@@ -6,6 +6,10 @@ export const MAX_PLAYERS = 4;
 /** How a player's turret is aimed: by itself, locking on to the nearest enemy in sight, or only by hand. */
 export type AimMode = 'auto' | 'manual';
 
+/** How much of the arena a player sees: the camera zooms out for a wider view, which makes it easier to see danger coming and to get away. */
+export type ViewRange = 'close' | 'normal' | 'wide';
+export const VIEW_RANGES: ViewRange[] = ['close', 'normal', 'wide'];
+
 /** What one person plays with. */
 export interface PlayerPrefs {
   name: string;
@@ -24,8 +28,10 @@ export interface SetupPrefs {
   difficulty: Difficulty;
   /** How many times a tank must be destroyed to be beaten (2 to 5). */
   lives: number;
-  /** Electric fences and flag shields around the bases. */
+  /** Electric fences, flag shields, the key and the cannon towers around the bases. */
   defences: boolean;
+  /** Lasers, plasma launchers and cannons in the arena that fire at everybody. */
+  hazards: boolean;
   /** Always four, so that a second player keeps their choices while the game is played alone. */
   players: PlayerPrefs[];
 }
@@ -39,6 +45,7 @@ export interface Settings {
   night: boolean;
   /** Game pad vibration. */
   rumble: boolean;
+  view: ViewRange;
   setup: SetupPrefs;
 }
 
@@ -54,7 +61,8 @@ export const defaultSettings = (): Settings => ({
   shake: true,
   night: false,
   rumble: true,
-  setup: { humans: 1, count: 4, arena: 'random', difficulty: 1, lives: 3, defences: true, players: [0, 1, 2, 3].map(defaultPlayer) },
+  view: 'wide',
+  setup: { humans: 1, count: 4, arena: 'random', difficulty: 1, lives: 3, defences: true, hazards: true, players: [0, 1, 2, 3].map(defaultPlayer) },
 });
 
 /** Reads the settings, mending anything missing or out of range. Settings saved before there were several players are kept. */
@@ -86,6 +94,7 @@ export function loadSettings(storage: Pick<Storage, 'getItem'> | null): Settings
       shake: bool(s.shake, d.shake),
       night: bool(s.night, d.night),
       rumble: bool(s.rumble, d.rumble),
+      view: VIEW_RANGES.includes(s.view as ViewRange) ? (s.view as ViewRange) : d.view,
       setup: {
         humans: inRange(su.humans, 1, MAX_PLAYERS) ? su.humans! : d.setup.humans,
         count: inRange(su.count, 2, 8) ? su.count! : d.setup.count,
@@ -93,6 +102,7 @@ export function loadSettings(storage: Pick<Storage, 'getItem'> | null): Settings
         difficulty: inRange(su.difficulty, 0, DIFFICULTY_NAMES.length - 1) ? (su.difficulty as Difficulty) : d.setup.difficulty,
         lives: inRange(su.lives, 2, 5) ? su.lives! : d.setup.lives,
         defences: typeof su.defences === 'boolean' ? su.defences : d.setup.defences,
+        hazards: typeof su.hazards === 'boolean' ? su.hazards : d.setup.hazards,
         players,
       },
     };

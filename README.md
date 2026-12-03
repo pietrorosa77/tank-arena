@@ -13,6 +13,8 @@ It is built the same way as its sibling [Turbo Mayhem](https://github.com/pietro
 - [Features](#features)
 - [Quick start](#quick-start)
 - [How to play](#how-to-play)
+- [Base defences](#base-defences)
+- [Arena hazards](#arena-hazards)
 - [Controls](#controls)
 - [Tanks](#tanks)
 - [Weapons](#weapons)
@@ -28,7 +30,9 @@ It is built the same way as its sibling [Turbo Mayhem](https://github.com/pietro
 - **Turret aim, auto or manual**, chosen by each player (in the battle setup, or the pause menu during a battle). **Auto** tracks only enemy tanks (brackets show the target) and ignores manual aiming input. **Manual** lets you aim at anything, including key crates and generators.
 - **Damage you can see**: scorch marks, dents and scratches, a torn-off plate, cracks glowing with embers, blackened paint and finally flames and sparks, as the armour goes.
 - **Two ways to win a duel**: destroy a tank as many times as it has lives (2 to 5, you choose), or steal its flag and drive it onto your own base. The last tank standing wins.
-- **Base defences** (switchable): find the arena's **one shared key**, deliver it to an enemy lock and destroy both generators to breach the electric fence and magnetic flag shield. See [Base defences](#base-defences).
+- **Base defences** (switchable): find the arena's **one shared key**, deliver it to an enemy lock and destroy both generators to breach the electric fence and magnetic flag shield, while **three cannon towers** on every fence shoot at you. See [Base defences](#base-defences).
+- **Arena hazards** (switchable): **laser pylons** with beams that sweep round and round, **plasma launchers** that lob glowing orbs, and **cannons**, all firing at everybody. Walls stop them, so cover matters. See [Arena hazards](#arena-hazards).
+- **Big, open arenas** with room to hide and to get away (about two and a half times the old area), and a **View range** setting (Close, Normal, Wide: the default) that zooms the camera out so that you see trouble coming.
 - **Bumpers** around the arena throw tanks back and deflect shots, and the **reflector** bonus sends every shot that hits you back at whoever fired it.
 - **Six tank models**, each with its own shape, handling, armour and special weapon: a nimble scout, a balanced battle tank, a twin-barrel heavy, a rocket carrier, a dozer-bladed rammer and a hover tank.
 - **Ten weapons** with a turret that turns on its own, independent of the hull: cannon, minigun, homing rockets, flamethrower, ricochet shells, a mortar lobbed over walls, a chain-lightning tesla coil, mines, a piercing railgun and a freezing frost cannon.
@@ -89,7 +93,27 @@ On unless **BASE DEFENCES** is switched off in the battle setup. To take a flag 
 
 Touching an active enemy fence from outside or an active flag shield destroys your tank. Owners can pass through their own fence, and tanks already inside can leave. Destroying a defender drops only the shield for **30 seconds**; it never opens the fence.
 
-Press **F** during a battle (or open **Flag Shield Guide** in the pause menu) for the steps. A key found out of its crate, or on a tank, shows on the minimap, and the caption above it says who has the key, how many generators are left and the timers. The roster shows each base's fence (a bolt) and shield (a dome), bright when up. With **Auto** aim the turret fires straight ahead when no enemy is in sight, so you can drive at a crate and shoot it; use **Manual** to hit generators precisely.
+### Cannon towers
+
+**Three cannon towers** stand on the fence of every base: two covering either side of the way in (so whoever is at the lock is in their sights) and one behind. A tower turns to face the enemy it can see, within **360 px**, with a clear line (walls hide you), and fires a slow shell you can dodge. It goes for the **flag thief** and for the **raider that has the key** before anyone else, and never fires at its own base's tank. While its base is **on alert** (the fence is down, or the generators are exposed) its towers see **30% farther** and fire **much faster**. A tower can be wrecked, and is rebuilt after 45 seconds; a base that is out has none left.
+
+The cannon reaches **620 px**, much farther than a tower sees, so the way to raid a defended base is to **shoot the towers from outside their range first** (a dashed ring shows how far each tower can hit) and only then go for the lock. Computer tanks with the key do exactly that.
+
+Press **F** during a battle (or open **Flag Shield Guide** in the pause menu) for the steps. A key found out of its crate, or on a tank, shows on the minimap, and the caption above it says who has the key, how many generators are left and the timers. The roster shows each base's fence (a bolt) and shield (a dome), bright when up. With **Auto** aim the turret fires straight ahead when no enemy is in sight, so you can drive at a crate and shoot it; use **Manual** to hit generators and towers precisely.
+
+## Arena hazards
+
+On unless **ARENA HAZARDS** is switched off in the battle setup. Out in the open, away from the bases and the locks, a handful of machines (more of them in a bigger arena) fire at **everybody**, the computer tanks included. Walls stop all of them: hide behind cover, break the line of sight, or just keep your distance.
+
+| Hazard | What it does | How to deal with it |
+| --- | --- | --- |
+| **Laser pylon** | One beam (sometimes two, back to back) turns round and round, up to 340 px long, burning **55 armour a second** whatever it sweeps. A wall or a crate stops it. | Cross it between sweeps, or leave its circle. A sweep takes a fraction of a second; standing in it is deadly. |
+| **Plasma launcher** | Lobs a slow orb at the nearest tank it can see (120 to 540 px). A **ring on the ground shows where it will land**; the blast does 34 damage and sets the tank on fire. | Drive out of the ring. It cannot hit what is at its feet. |
+| **Cannon** | Fires a shell (12 damage) every 1.6 seconds at the nearest tank in sight, up to 400 px, whatever its colour. It turns slowly. | Keep moving, or shoot it from outside its range. |
+
+The cannons and launchers can be wrecked (and come back after 45 to 50 seconds). A **Shield** bonus soaks up lasers, blasts and shells like any other damage. A kill by a laser or a blast is credited to the last tank that hit the victim in the previous 6 seconds. Computer tanks dodge beams and orbs, and shoot the turrets that are hitting them from a spot where they cannot hit back.
+
+The minimap marks the lasers (with their beams, turning), the cannons, the launchers and the towers.
 
 ## Controls
 
@@ -172,7 +196,7 @@ Blasts hurt their owner too, at half strength, and set off mines nearby.
 | Lava Pillars | Rows of pillars and lava pools | Basalt, lava |
 | Moon Canyon | A winding chasm with bridges, rocky outcrops | Moon dust, craters |
 
-**Random** picks any layout on any theme. The arena grows with the number of tanks. The generator always makes sure that every base can be reached from every other (it carves a way through walls or lays a bridge when it must).
+**Random** picks any layout on any theme. The arena grows with the number of tanks (44 x 32 tiles for two, 54 x 38 for three or four, 66 x 46 for five or six, 76 x 54 for seven or eight) and is deliberately open: wide lanes, plenty of cover, and always more than one way round. The generator always makes sure that every base can be reached from every other (it carves a way through walls or lays a bridge when it must).
 
 ## How the program is built
 
@@ -217,7 +241,10 @@ flowchart TB
 | `core/gamepad.ts`, `core/haptics.ts` | Game pads (standard layout): sticks, buttons, menu presses with key repeat, every pad at once; rumble per pad |
 | `core/controls.ts` | Who drives with what: the four key sets, the keys of a player alone, pads 1 to 4 |
 | `game/defences.ts` | Base defences: raid key, caches and locks, fences, generators, bumpers and bonus chickens |
+| `game/hazards.ts` | Turrets (the cannon towers of the bases, and the cannons and plasma launchers of the arena) and lasers: types, numbers, beam geometry and where they are placed |
+| `game/placement.ts` | Helpers to put objects in an arena without cutting any route (solid things may only stand where the free ground around them is one unbroken arc) |
 | `render/defenceArt.ts` | How the raid objectives, defences, bumpers and chickens look |
+| `render/hazardArt.ts` | How the turrets, towers, laser pylons and beams look, with the range rings |
 | `game/aim.ts` | The automatic turret aim (the lock-on of **Turret aim: Auto**) |
 | `core/audio.ts` | Synthesised sound effects and the music sequencer |
 | `core/storage.ts` | Settings and the last setup, in localStorage |
@@ -288,7 +315,8 @@ flowchart TB
     C --> D["fire: shells, bullets, rockets, flames, mortar, tesla chain, railgun, mines"]
     D --> E["projectiles: walls, crates, ricochets, hits, blasts"]
     E --> F["mines, bonuses, defences, raid key and chickens"]
-    F --> G["flags: steal, carry, drop, return, capture (the owner is out)"]
+    F --> F2["lasers burn, turrets aim and fire"]
+    F2 --> G["flags: steal, carry, drop, return, capture (the owner is out)"]
     G --> H["respawns, then the end: one tank left, the player out, or the time limit"]
 ```
 
@@ -300,6 +328,6 @@ npm run typecheck    # tsc
 npm run build        # typecheck and build to dist/
 ```
 
-The tests cover the arena generator (every layout, 2 to 8 tanks, many seeds: bases clear, apart and reachable), the rules (flag lock and guard, capture, drop and return, lives and respawns, shields, bonuses, ammunition, weapon switching), whole battles among computer tanks on every arena, the game pad (sticks and dead zone, presses and menu repeat, the pad in use), rumble, the lamps of the night, the settings, several players (no computer tanks, distinct colours, when the battle ends), the automatic turret aim (and each player's choice of auto or manual), the key sets, and base raids (cache access, key drops, locks, generators, fences and shields), chicken bonuses, bumpers and the reflector.
+The tests cover the arena generator (every layout, 2 to 8 tanks, many seeds: bases clear, apart and reachable), the rules (flag lock and guard, capture, drop and return, lives and respawns, shields, bonuses, ammunition, weapon switching), whole battles among computer tanks on every arena, the game pad (sticks and dead zone, presses and menu repeat, the pad in use), rumble, the lamps of the night, the settings, several players (no computer tanks, distinct colours, when the battle ends), the automatic turret aim (and each player's choice of auto or manual), the key sets, base raids (cache access, key drops, locks, generators, fences and shields), chicken bonuses, bumpers and the reflector, and the towers and hazards (targeting, alert, kill credit, respawn, solidity, lasers and walls, plasma, placement on every arena, how the computer tanks dodge and lay siege).
 
 `.github/workflows/pages.yml` tests, builds and publishes the game to GitHub Pages on every push to `main`, like Turbo Mayhem.

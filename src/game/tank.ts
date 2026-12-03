@@ -77,6 +77,8 @@ export class Tank {
   /** The team whose flag this tank carries, or -1. */
   carrying = -1;
   lastHitBy = -1;
+  /** When (match time) it was last hit by another tank. */
+  lastHitAt = -99;
   /** Seconds since last hit, for the flash and the AI. */
   hitT = 99;
   recoil = 0;
