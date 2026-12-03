@@ -21,7 +21,7 @@ h1 { margin: .25rem 0 .45rem; font-size: clamp(2.8rem, 7vw, 5.25rem); letter-spa
 h1 span { color: #8de7df; }
 .intro, .description, .card-foot { color: #c6cfdf; }
 .intro { margin: 0; font-size: clamp(1rem, 2vw, 1.2rem); }
-.games { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 22rem), 1fr)); gap: 1.4rem; margin: 0; padding: 0; list-style: none; }
+.games { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 18rem), 1fr)); gap: 1.4rem; margin: 0; padding: 0; list-style: none; }
 .game {
   display: flex; flex-direction: column; height: 100%; overflow: hidden;
   border: 1px solid #435063; border-radius: 1rem; background: #182232;
@@ -29,6 +29,7 @@ h1 span { color: #8de7df; }
 }
 .racing { --accent: #ffba73; }
 .tanks { --accent: #89dedb; }
+.futsal { --accent: #e7fa91; }
 .game img { display: block; width: 100%; height: auto; aspect-ratio: 16 / 9; object-fit: cover; background: #212d3e; border-bottom: 3px solid var(--accent); }
 .info { display: flex; flex: 1; flex-direction: column; padding: clamp(1rem, 2.8vw, 1.6rem); }
 .genre, .card-foot strong { color: var(--accent); }
