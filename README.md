@@ -8,7 +8,7 @@ It is built the same way as its sibling [Turbo Mayhem](https://github.com/pietro
 
 **Play online: <https://pietrorosa77.github.io/tank-arena/>**
 
-**[Browse all games](https://pietrorosa77.github.io/tank-arena/arcade/)** or choose **ALL GAMES** on the title screen.
+Choose **BACK TO GAME COLLECTION** on the title screen to open [Pietro's Arcade](https://pietrorosa77.github.io/tank-arena/arcade/).
 
 ## Contents
 
