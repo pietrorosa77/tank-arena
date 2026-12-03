@@ -1,7 +1,6 @@
 import { FLAG_GUIDE_KEY, keyName } from '../core/controls';
 import { clamp } from '../core/math';
 import { STICK_RADIUS, TouchControls } from '../core/touch';
-import { CRATE } from '../game/arena';
 import { FLAG_LOCK_TIME, WEAPON_ORDER, WEAPONS } from '../game/data';
 import type { Match } from '../game/match';
 import type { Tank } from '../game/tank';
@@ -29,8 +28,7 @@ export function drawPlayerHud(ctx: CanvasRenderingContext2D, view: MatchView, ca
   const touch = !!aim.touch?.active;
 
   if (me) {
-    const key = m.raidKey;
-    drawPlayerPanel(ctx, me, 8, 8, ui, aim.auto, key?.state === 'carried' && key.tank === me.id);
+    drawPlayerPanel(ctx, me, 8, 8, ui, aim.auto, m.keyHolder() === me.id);
     drawWeaponBar(ctx, me, w, h, ui, touch);
     drawArrows(ctx, view, cam, w, h);
   }
@@ -148,24 +146,25 @@ function panel(ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h
   ctx.stroke();
 }
 
-function raidStatus(m: Match): string {
+/** What the key is doing, for the caption of the minimap. */
+function raidLines(m: Match): string[] {
   const key = m.raidKey;
   switch (key?.state) {
     case 'hidden':
-      return 'SEARCH ? CRATES';
+      return ['KEY HIDDEN IN A CRATE'];
     case 'loose':
-      return 'KEY ON THE GROUND';
+      return ['KEY ON THE GROUND'];
     case 'carried':
-      return `${m.tanks[key.tank]!.name} HAS KEY`;
+      return [`${m.tanks[key.tank]!.name.toUpperCase()} HAS THE KEY`];
     case 'inserted': {
       const d = m.defences[key.team]!;
+      const holder = `${m.tanks[key.by]!.name.toUpperCase()} HAS THE KEY`;
+      if (!d.fenceUp) return [holder, `BREACH OPEN / ${Math.ceil(d.fenceT)}s`];
       const gens = d.gens.filter((g) => g.alive).length;
-      return d.fenceUp
-        ? `${gens} GEN LEFT / ${Math.ceil(key.expiresAt - m.time)}s`
-        : `BREACH OPEN / ${Math.ceil(d.fenceT)}s`;
+      return [holder, `${gens} GEN LEFT / ${Math.max(0, Math.ceil(key.expiresAt - m.time))}s`];
     }
     default:
-      return '';
+      return [];
   }
 }
 
@@ -394,12 +393,6 @@ function drawMinimap(ctx: CanvasRenderingContext2D, view: MatchView, x: number, 
   ctx.fillStyle = '#fff';
   for (const ch of m.chickens) if (ch.alive) ctx.fillRect(x + ch.x * sx - 1, y + ch.y * sy - 1, 2, 2);
   const key = m.raidKey;
-  if (key?.state === 'hidden') {
-    ctx.strokeStyle = KEY_COLOR;
-    for (const c of m.keyCaches) {
-      if (a.grid[c.tile] === CRATE) ctx.strokeRect(x + c.x * sx - 2, y + c.y * sy - 2, 4, 4);
-    }
-  }
   ctx.fillStyle = 'rgba(160,220,255,0.6)';
   for (const b of m.bumpers) ctx.fillRect(x + b.x * sx - 1, y + b.y * sy - 1, 2, 2);
   for (const p of m.pickups) {
@@ -434,19 +427,32 @@ function drawMinimap(ctx: CanvasRenderingContext2D, view: MatchView, x: number, 
       ctx.stroke();
     }
   }
+  // The key itself, once it is out of its crate: on whoever has it (and linked to the lock it is plugged into), or on the ground.
+  const holder = m.tanks[m.keyHolder()];
+  if (key?.state === 'inserted' && holder?.alive) {
+    const lock = m.defences[key.team]!.lock;
+    ctx.strokeStyle = rgba(KEY_COLOR, 0.8);
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(x + lock.x * sx, y + lock.y * sy);
+    ctx.lineTo(x + holder.x * sx, y + holder.y * sy);
+    ctx.stroke();
+  }
   if (key && key.state !== 'hidden') {
-    const position = key.state === 'loose' ? key : key.state === 'carried' ? m.tanks[key.tank]! : m.defences[key.team]!.lock;
-    drawKeyIcon(ctx, x + position.x * sx, y + position.y * sy - 3, 7);
+    const spot = holder?.alive ? holder : key.state === 'loose' ? key : key.state === 'inserted' ? m.defences[key.team]!.lock : null;
+    if (spot) drawKeyIcon(ctx, x + spot.x * sx, y + spot.y * sy - 3, 7);
   }
   if (key && !m.over) {
-    panel(ctx, x, y - 39, mw, 36);
-    ctx.font = `bold 11px ${FONT}`;
+    const lines = [...raidLines(m), touch ? 'PAUSE: FLAG GUIDE' : FLAG_GUIDE_HINT];
+    const ph = lines.length * 14 + 9;
+    panel(ctx, x, y - ph - 3, mw, ph);
     ctx.textAlign = 'center';
-    ctx.fillStyle = KEY_COLOR;
-    ctx.fillText(raidStatus(m), x + mw / 2, y - 24, mw - 10);
-    ctx.font = `bold 10px ${FONT}`;
-    ctx.fillStyle = '#f2f5ff';
-    ctx.fillText(touch ? 'PAUSE: FLAG GUIDE' : FLAG_GUIDE_HINT, x + mw / 2, y - 10, mw - 10);
+    lines.forEach((text, i) => {
+      const hint = i === lines.length - 1;
+      ctx.font = `bold ${hint ? 10 : 11}px ${FONT}`;
+      ctx.fillStyle = hint ? '#f2f5ff' : KEY_COLOR;
+      ctx.fillText(text, x + mw / 2, y - ph - 3 + 15 + i * 14, mw - 10);
+    });
   }
   // The part of the arena each view shows.
   for (const c of view.cams) {

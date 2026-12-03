@@ -80,14 +80,16 @@ The last tank still in the battle wins.
 
 On unless **BASE DEFENCES** is switched off in the battle setup. To take a flag from its base, both the electric fence and the magnetic shield must be down.
 
-1. **Find the one raid key.** Switch to **Manual** turret aim to break crates marked with `?`, then drive over the key. If a rival has it, destroy their tank and pick up the key they drop on reachable ground.
-2. **Deliver it to an enemy lock.** Drive over the lock outside their fence. This exposes both of that base's generators for **30 seconds**; the fence is still live.
+1. **Find the one raid key.** It is hidden inside one of the arena's crates (a dozen or many more, depending on the arena) and **nothing marks which one**: break crates open to search, then drive over the key. If a rival has found it, destroy their tank and take the key they drop. Computer tanks search too, but only now and then, so a minute or more usually passes before anyone finds it.
+2. **Plug it into an enemy lock.** Drive over the lock outside their fence. This exposes both of that base's generators for **30 seconds**; the fence is still live. **The key stays with the tank that plugged it in**, linked to the lock by a gold line.
 3. **Destroy both generators.** Shoot from outside the fence. Once both are down, the fence and shield drop for **45 seconds**. Anyone can use the breach.
-4. **Take the flag home.** Drive in while the breach is open, grab the unguarded flag, and bring it back to your base. If the unlock or breach timer runs out, or the target is eliminated, the key goes back into an intact marked crate (or onto the ground if there are none).
+4. **Take the flag home.** Drive in while the breach is open, grab the unguarded flag, and bring it back to your base. If the tank that has the key is still alive when the unlock or breach time runs out, or the target is eliminated, the key goes back into hiding in an intact crate (or onto the ground if none is left).
+
+**Destroy the tank that has the key and it drops the key** where it dies, whether it is still carrying it or has already plugged it into a lock: the lock lets go (a raid still in its 30 seconds is cancelled and the generators are armoured again; a breach already open runs out its time) and you can drive over the key to take it. Defending computer tanks go after whoever has the key plugged into their lock.
 
 Touching an active enemy fence from outside or an active flag shield destroys your tank. Owners can pass through their own fence, and tanks already inside can leave. Destroying a defender drops only the shield for **30 seconds**; it never opens the fence.
 
-Press **F** during a battle (or open **Flag Shield Guide** in the pause menu) for the steps. The minimap shows the marked crates and locks, then the key itself once it is revealed. Check the raid status above the minimap for generator and breach timers. The roster shows each base's fence (a bolt) and shield (a dome), bright when up. Computer tanks can search crates, steal and use the key, and attack exposed generators.
+Press **F** during a battle (or open **Flag Shield Guide** in the pause menu) for the steps. A key found out of its crate, or on a tank, shows on the minimap, and the caption above it says who has the key, how many generators are left and the timers. The roster shows each base's fence (a bolt) and shield (a dome), bright when up. With **Auto** aim the turret fires straight ahead when no enemy is in sight, so you can drive at a crate and shoot it; use **Manual** to hit generators precisely.
 
 ## Controls
 

@@ -16,11 +16,16 @@ export const BUMPER_R = 22;
 
 const DIRECTIONS = [[1, 0], [0, 1], [-1, 0], [0, -1]] as const;
 
+/** A crate that may hold the key, with a free tile beside it to shoot it from. */
 export interface KeyCache extends Vec2 {
   tile: number;
   approach: Vec2;
 }
 
+/**
+ * The one key of the arena: inside a crate, on the ground, carried by a tank, or plugged into an enemy lock. `by` still has it
+ * then, until it goes back into hiding: destroy that tank and the key drops.
+ */
 export type RaidKey =
   | { state: 'hidden'; tile: number }
   | ({ state: 'loose' } & Vec2)
@@ -83,8 +88,10 @@ function openSpots(a: Arena, ground: Uint8Array, roomy: boolean): Vec2[] {
   const out: Vec2[] = [];
   const open = (c: number, r: number) => {
     if (c < 0 || r < 0 || c >= a.cols || r >= a.rows) return false;
-    const t = a.grid[r * a.cols + c]!;
-    return t === FLOOR || t === MUD;
+    const i = r * a.cols + c;
+    const t = a.grid[i]!;
+    // Around a bumper, all of it must be shared ground: next to a fence it could plug the gap that leads to a pocket.
+    return (t === FLOOR || t === MUD) && (!roomy || ground[i] === 1);
   };
   for (let r = 1; r < a.rows - 1; r++) {
     for (let c = 1; c < a.cols - 1; c++) {
@@ -142,37 +149,64 @@ function placeDefences(a: Arena, avoid: Uint8Array): { defences: Defence[]; driv
   return { defences, drives };
 }
 
+/** The eight tiles around a tile, in order: each is next to the one before it. */
+const RING = [[1, 0], [1, 1], [0, 1], [-1, 1], [-1, 0], [-1, -1], [0, -1], [1, -1]] as const;
+
+/**
+ * Whether a crate can stand on this tile without cutting any route: the shared ground around it must be one unbroken arc, so
+ * that whatever drove past it can still drive round it.
+ */
+function canPlug(a: Arena, ground: Uint8Array, c: number, r: number): boolean {
+  const free = (k: number) => ground[(r + RING[k]![1]) * a.cols + c + RING[k]![0]];
+  let runs = 0;
+  let count = 0;
+  for (let k = 0; k < RING.length; k++) {
+    if (!free(k)) continue;
+    count++;
+    if (!free((k + RING.length - 1) % RING.length)) runs++;
+  }
+  return count === RING.length || runs === 1;
+}
+
+/** At least how many crates can hold the key: a bigger arena has more, so that finding it takes a real search. */
+function hidingPlaces(a: Arena): number {
+  return clamp(Math.round((a.cols * a.rows) / 32), 16, 56);
+}
+
+/**
+ * Every crate that may hold the key: all of the arena's own in the shared ground (outside the fences), topped up with new crates
+ * in the open, or set in a wall, when the layout has too few. Nothing marks the right one: it has to be searched for.
+ */
 function placeCaches(a: Arena, rng: Rng, ground: Uint8Array, avoid: Uint8Array, taken: Vec2[]): KeyCache[] {
-  const crates: KeyCache[] = [];
-  const alcoves: KeyCache[] = [];
+  const caches: KeyCache[] = [];
   const open: KeyCache[] = [];
+  const alcoves: KeyCache[] = [];
   for (let r = 1; r < a.rows - 1; r++) {
     for (let c = 1; c < a.cols - 1; c++) {
       const tile = r * a.cols + c;
       if (avoid[tile]) continue;
       const sides = DIRECTIONS.map(([dx, dy]) => (r + dy) * a.cols + c + dx).filter((i) => ground[i]);
       if (!sides.length) continue;
-      const p: KeyCache = { ...tileCentre(a, tile), tile, approach: tileCentre(a, sides[0]!) };
-      if (a.grid[tile] === CRATE) crates.push(p);
-      else if (a.grid[tile] === WALL) alcoves.push(p);
-      // Avoid installing a new crate in a corridor when there are no existing crates or alcoves.
-      else if (a.grid[tile] === FLOOR && sides.length === 4) open.push(p);
+      const cache: KeyCache = { ...tileCentre(a, tile), tile, approach: tileCentre(a, sides[0]!) };
+      const kind = a.grid[tile];
+      if (kind === CRATE) caches.push(cache);
+      else if (kind === WALL) alcoves.push(cache);
+      else if (kind === FLOOR && canPlug(a, ground, c, r)) open.push(cache);
     }
   }
-  const selected: KeyCache[] = [];
-  const wanted = Math.min(6, a.bases.length + 2);
-  for (const pool of [crates, alcoves, open]) {
-    while (selected.length < wanted) {
-      const p = pick(rng, pool, taken, TILE * 2.5);
-      if (!p) break;
-      a.grid[p.tile] = CRATE;
-      a.crateHp[p.tile] = CRATE_HP;
-      a.reach[p.tile] = ground[p.tile] = 0;
-      selected.push(p);
+  const placed: Vec2[] = [...taken, ...caches];
+  for (const pool of [open, alcoves]) {
+    while (caches.length < hidingPlaces(a)) {
+      const spot = pick(rng, pool, placed, TILE * 2.5);
+      if (!spot) break;
+      a.grid[spot.tile] = CRATE;
+      a.crateHp[spot.tile] = CRATE_HP;
+      a.reach[spot.tile] = ground[spot.tile] = 0;
+      caches.push(spot);
     }
   }
-  if (!selected.length) throw new Error('No accessible key cache can be placed');
-  return selected;
+  if (!caches.length) throw new Error('No accessible key cache can be placed');
+  return caches;
 }
 
 /** Place the raid objectives and the independent arena bonuses. */
@@ -182,7 +216,6 @@ export function planDefences(a: Arena, rng: Rng, enabled: boolean) {
   const raidGround = enabled ? connectRaidApproaches(a, drives, defences.map((d) => d.lock), avoid) : a.reach;
   const taken: Vec2[] = [...a.bases, ...defences.map((d) => d.lock)];
   const keyCaches = enabled ? placeCaches(a, rng, raidGround, avoid, taken) : [];
-  taken.push(...keyCaches.map((c) => c.approach));
   const neutral = openSpots(a, raidGround, false);
   const roomy = openSpots(a, raidGround, true);
 

@@ -40,16 +40,22 @@ export class TankAI {
   private strafeT = 0;
   /** How keen this driver is on stealing flags rather than hunting tanks (0 to 1). */
   private aggression: number;
+  /** How keen it is on breaking crates open to look for the key, rather than getting on with the fight (0 to 1). */
+  private curiosity: number;
   /** The plan (flag or hunt) sticks for a while so the tank does not dither. */
   private planT = 0;
   private planFlag = false;
+  private seeking = false;
   private roamPoint: Vec2 | null = null;
   private objective: Objective | null = null;
+  /** Crates (by tile) that had no route to them, until when the bot does not try them again. */
+  private unreachable = new Map<number, number>();
 
   constructor(tankId: number, seed: number) {
     this.tankId = tankId;
     this.rng = new Rng(seed);
     this.aggression = this.rng.range(0.35, 0.85);
+    this.curiosity = this.rng.range(0.25, 0.55);
   }
 
   update(m: Match, t: Tank, dt: number): void {
@@ -110,6 +116,13 @@ export class TankAI {
     if (myFlag.state === 'dropped' && near(myFlag) < 1100) return set('return', myFlag);
 
     const key = m.raidKey;
+
+    // The key is plugged into our lock: destroy its holder, and the key drops and our generators are armoured again.
+    if (key?.state === 'inserted' && key.team === t.id) {
+      const holder = m.tanks[key.by];
+      if (holder?.alive) return set('hunt', holder, holder.id);
+    }
+
     const attackLock = (team: number): boolean => {
       const d = m.defences[team]!;
       if (team === t.id || m.tanks[team]!.out) return false;
@@ -162,6 +175,7 @@ export class TankAI {
     if (this.planT <= 0) {
       this.planT = this.rng.range(5, 10);
       this.planFlag = this.rng.chance(this.aggression);
+      this.seeking = this.rng.chance(this.curiosity);
     }
     if (this.planFlag) {
       if (m.time >= FLAG_LOCK_TIME - 4) {
@@ -170,9 +184,11 @@ export class TankAI {
         if (flag) return set('flag', flag);
       }
       if (key?.state === 'hidden') {
-        // Search the marked crates like a player; the cache that actually holds the key is not known to the bot.
-        const caches = m.keyCaches.filter((cache) => m.arena.grid[cache.tile] === CRATE);
-        const cache = nearest(caches.filter((c) => this.canShootObjective(m, t, c, c.tile)), t, Infinity) ?? nearest(caches, t, Infinity);
+        // Nothing marks the crate that holds the key: now and then, search them one after the other, the nearest first, as a player would.
+        const caches = this.seeking ? m.keyCaches.filter((cache) => m.arena.grid[cache.tile] === CRATE && (this.unreachable.get(cache.tile) ?? 0) <= m.time) : [];
+        const sought = this.objective;
+        const current = sought?.kind === 'cache' && this.objectiveAvailable(m, sought) ? sought.target : undefined;
+        const cache = this.seeking ? current ?? nearest(caches.filter((c) => this.canShootObjective(m, t, c, c.tile)), t, Infinity) ?? nearest(caches, t, Infinity) : null;
         if (cache) return set('task', cache.approach, -1, { kind: 'cache', target: cache });
       } else if (key?.state === 'loose') {
         return set('task', key);
@@ -279,7 +295,13 @@ export class TankAI {
     if (this.pathT <= 0 || moved > TILE * 2) {
       this.pathT = this.rng.range(0.8, 1.4);
       this.pathGoal = { x: this.goal.x, y: this.goal.y };
-      this.path = findPath(m.arena, t, reachable(m, t, this.goal), m.dangerMap(t)) ?? [];
+      const route = findPath(m.arena, t, reachable(m, t, this.goal), m.dangerMap(t));
+      if (!route && this.objective?.kind === 'cache') {
+        // A crate that cannot be reached is not worth waiting for: look at it again later, and search another one now.
+        this.unreachable.set(this.objective.target.tile, m.time + 30);
+        this.thinkT = 0;
+      }
+      this.path = route ?? [];
     }
     while (this.path.length > 1 && Math.hypot(this.path[0]!.x - t.x, this.path[0]!.y - t.y) < TILE * 0.6) this.path.shift();
     if (this.path.length === 0) {

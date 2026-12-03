@@ -8,10 +8,10 @@ function defenceSteps(): HTMLElement {
   return h(
     'ol',
     null,
-    h('li', null, h('strong', null, 'Find the one raid key. '), 'Shoot crates marked with a question mark, then drive over the key. If a rival has it, destroy their tank and recover the dropped key.'),
-    h('li', null, h('strong', null, 'Insert the key. '), "Drive over the lock outside an enemy fence. This exposes both of that base's generators, but the fence stays live."),
-    h('li', null, h('strong', null, 'Shoot both generators. '), `You have ${KEY_LOCK_TIME} seconds after inserting the key. Shoot from outside the fence to open it and drop the magnetic shield for ${FENCE_DOWN_TIME} seconds.`),
-    h('li', null, h('strong', null, 'Bring the flag home. '), 'Drive in while the breach is open, grab the flag and take it to your base. The key returns to the arena when the raid ends.'),
+    h('li', null, h('strong', null, 'Find the one raid key. '), 'It is hidden in one of the arena’s crates and nothing marks which one: break crates open to search, then drive over the key. If a rival has it, destroy their tank and take the key they drop.'),
+    h('li', null, h('strong', null, 'Plug it into an enemy lock. '), 'Drive over the lock outside an enemy fence. This exposes both of that base’s generators, but the fence stays live. The key stays with you: a gold line links you to the lock, and if you are destroyed the key drops where you die and the generators are armoured again.'),
+    h('li', null, h('strong', null, 'Shoot both generators. '), `You have ${KEY_LOCK_TIME} seconds. Shoot from outside the fence to open it and drop the magnetic shield for ${FENCE_DOWN_TIME} seconds.`),
+    h('li', null, h('strong', null, 'Bring the flag home. '), 'Drive in while the breach is open, grab the flag and take it to your base. If you still have the key when the breach ends it goes back into hiding; if you are destroyed first, it drops.'),
   );
 }
 
@@ -28,7 +28,7 @@ export function flagGuideScreen(defences: boolean, close: () => void): Screen {
           ? defenceSteps()
           : h('p', null, 'Base defences are off in this battle. Drive over the enemy flag, then bring it back to your base.'),
         h('p', { class: 'dim' }, `Flags cannot be taken in the first ${FLAG_LOCK_TIME} seconds or while their owner is guarding the base circle.`),
-        defences ? h('p', { class: 'dim' }, `Active defences are lethal. Destroying the owner drops the shield for ${KILL_SHIELD_TIME} seconds but never opens the fence. Switch Turret aim to Manual in the pause menu to shoot crates and generators.`) : null,
+        defences ? h('p', { class: 'dim' }, `Active defences are lethal. Defending: destroy the tank that holds the key, and it drops it. Destroying a base's owner only drops its shield for ${KILL_SHIELD_TIME} seconds and never opens the fence. With Auto aim the turret fires straight ahead when no enemy is in sight, so you can drive at a crate and shoot it; switch Turret aim to Manual in the pause menu to hit generators precisely.`) : null,
       ),
       button('CLOSE GUIDE', close, 'primary'),
     ),

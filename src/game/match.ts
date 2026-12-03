@@ -116,7 +116,9 @@ export type MatchEvent =
   | { type: 'fence'; team: number; up: boolean; by: number }
   | { type: 'shield'; team: number; up: boolean; reason: 'generators' | 'kill' | 'back' }
   | { type: 'zap'; tank: number; team: number; kind: 'fence' | 'shield'; x: number; y: number }
-  | { type: 'key'; action: 'revealed' | 'dropped'; x: number; y: number }
+  | { type: 'key'; action: 'revealed'; x: number; y: number }
+  /** `team` is the base whose lock the key was pulled out of, or -1 when it was only carried; `rearmed` when that locked its generators again; `by` destroyed the holder. */
+  | { type: 'key'; action: 'dropped'; x: number; y: number; team: number; rearmed: boolean; by: number }
   | { type: 'key'; action: 'picked'; tank: number }
   | { type: 'key'; action: 'inserted'; tank: number; team: number }
   | { type: 'key'; action: 'reset'; hidden: boolean }
@@ -614,6 +616,12 @@ export class Match {
     return key?.state === 'inserted' && key.team === team && key.expiresAt > this.time && this.fenceUp(team);
   }
 
+  /** The tank that has the key: carrying it, or the one it is plugged in for, until it goes back into hiding. -1 when nobody. */
+  keyHolder(): number {
+    const key = this.raidKey;
+    return key?.state === 'carried' ? key.tank : key?.state === 'inserted' ? key.by : -1;
+  }
+
   /** Clear lane for a direct projectile, including the bumpers and generators that can intercept it. */
   clearProjectileLane(from: Tank, to: Vec2, targetCrate?: number): boolean {
     if (!lineOfSight(this.arena, from.x, from.y, to.x, to.y, targetCrate)) return false;
@@ -840,11 +848,26 @@ export class Match {
     }
   }
 
-  private dropRaidKey(t: Tank): void {
-    if (this.raidKey?.state !== 'carried' || this.raidKey.tank !== t.id) return;
+  /**
+   * Whoever destroys the holder gets the key: it drops where the holder died. Pulled out of a lock whose generators are exposed, it
+   * leaves them armoured again; after a breach the fence stays down for its time, but the key is free to be taken.
+   */
+  private dropRaidKey(t: Tank, by: number): void {
+    if (this.keyHolder() !== t.id) return;
+    const key = this.raidKey;
+    const lock = key?.state === 'inserted' ? this.defences[key.team] : undefined;
+    const rearmed = !!lock && this.generatorsExposed(lock.team);
+    if (lock && rearmed) this.rearm(lock);
     const spot = this.keyDropSpot(t);
     this.raidKey = { state: 'loose', ...spot };
-    this.events.push({ type: 'key', action: 'dropped', ...spot });
+    this.events.push({ type: 'key', action: 'dropped', ...spot, team: lock?.team ?? -1, rearmed, by });
+  }
+
+  private rearm(d: Defence): void {
+    for (const g of d.gens) {
+      g.hp = GEN_HP;
+      g.alive = true;
+    }
   }
 
   /** Place a dropped key outside closed fences, including the carrier's own. */
@@ -870,12 +893,10 @@ export class Match {
     return best;
   }
 
+  /** A raid on `d` is over: its generators are rebuilt, and a key still plugged into its lock goes back into hiding. */
   private resetRaid(d: Defence): void {
+    this.rearm(d);
     if (this.raidKey?.state !== 'inserted' || this.raidKey.team !== d.team) return;
-    for (const g of d.gens) {
-      g.hp = GEN_HP;
-      g.alive = true;
-    }
     const intact = this.keyCaches.filter((c) => this.arena.grid[c.tile] === CRATE);
     this.raidKey = intact.length
       ? { state: 'hidden', tile: this.rng.pick(intact).tile }
@@ -1012,7 +1033,7 @@ export class Match {
     this.events.push({ type: 'explosion', x: t.x, y: t.y, radius: 70, color: '#ffb347' });
     if (by >= 0 && by !== t.id) this.tanks[by]!.stats.kills++;
     this.dropFlag(t);
-    this.dropRaidKey(t);
+    this.dropRaidKey(t, by);
     t.lives--;
     const def = this.defences[t.id];
     if (def && t.lives > 0) {
@@ -1043,7 +1064,7 @@ export class Match {
     if (t.alive) {
       t.alive = false;
       this.dropFlag(t);
-      this.dropRaidKey(t);
+      this.dropRaidKey(t, by);
       this.events.push({ type: 'explosion', x: t.x, y: t.y, radius: 70, color: '#ffb347' });
     }
     const defence = this.defences[t.id];

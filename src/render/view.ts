@@ -342,16 +342,22 @@ export class MatchView {
             c.say('The raid key was found! Check the minimap.', KEY_COLOR);
             break;
           case 'dropped':
-            c.say('The raid key was dropped!', KEY_COLOR);
+            if (e.by === me) c.say('Key holder destroyed! Drive over the key to take it.', KEY_COLOR);
+            else if (e.rearmed) c.say(e.team === me ? 'Raider destroyed: your generators are armoured again!' : `${m.tanks[e.team]!.name}'s generators are armoured again`, e.team === me ? '#5dff9a' : KEY_COLOR);
+            else c.say('The raid key was dropped!', KEY_COLOR);
             break;
           case 'picked':
             c.say(e.tank === me ? 'Key collected! Drive over an enemy lock.' : `${this.name(e.tank, me)} has the raid key.`, KEY_COLOR);
             break;
-          case 'inserted':
-            c.say(e.team === me ? 'Your generators are exposed!' : `Key inserted at ${m.tanks[e.team]!.name}'s lock. Shoot both generators!`, KEY_COLOR);
+          case 'inserted': {
+            const raider = m.tanks[e.tank]!.name;
+            if (e.team === me) c.say(`Your generators are exposed! Destroy ${raider} to take the key.`, '#ff6b6b');
+            else if (e.tank === me) c.say('Key inserted! Shoot both generators, and stay alive.', KEY_COLOR);
+            else c.say(`${raider} plugged the key into ${m.tanks[e.team]!.name}'s lock. Destroy them to take it!`, KEY_COLOR);
             break;
+          }
           case 'reset':
-            c.say(e.hidden ? 'The key is hidden in a cache again.' : 'The key is back on the ground.', KEY_COLOR);
+            c.say(e.hidden ? 'The key is hidden in a crate again.' : 'The key is back on the ground.', KEY_COLOR);
             break;
         }
         break;

@@ -1,6 +1,6 @@
 import type { Match } from '../game/match';
 import { CHICKEN_R, GEN_HP, GEN_R, LOCK_R, SHIELD_R, type Chicken, type Defence } from '../game/defences';
-import { blocksTank, CRATE, tileAt } from '../game/arena';
+import { blocksTank, tileAt } from '../game/arena';
 import { rgba, shade } from './color';
 
 type WorldRect = { x0: number; y0: number; x1: number; y1: number };
@@ -189,15 +189,6 @@ export function drawDefencesGround(ctx: CanvasRenderingContext2D, m: Match, v: W
     }
   }
   for (const chicken of m.chickens) if (chicken.alive && near(chicken.x, chicken.y, 20, v)) drawChicken(ctx, chicken);
-  if (m.raidKey?.state === 'hidden') {
-    for (const cache of m.keyCaches) {
-      if (m.arena.grid[cache.tile] !== CRATE || !near(cache.x, cache.y, 24, v)) continue;
-      ctx.strokeStyle = KEY_COLOR;
-      ctx.lineWidth = 2;
-      ctx.strokeRect(cache.x - 19, cache.y - 19, 38, 38);
-      label(ctx, '?', cache.x, cache.y + 4, KEY_COLOR);
-    }
-  }
 }
 
 function drawChicken(ctx: CanvasRenderingContext2D, ch: Chicken): void {
@@ -301,15 +292,30 @@ function label(ctx: CanvasRenderingContext2D, text: string, x: number, y: number
   ctx.fillText(text, x, y);
 }
 
-/** The visible key and what the viewer can do at each base. */
+/** The key once it is out of its crate, who has it and what the viewer can do at each base. */
 export function drawDefenceLabels(ctx: CanvasRenderingContext2D, m: Match, v: WorldRect, me: number, time: number): void {
   const key = m.raidKey;
   if (key?.state === 'loose' && near(key.x, key.y, 32, v)) {
     drawKeyIcon(ctx, key.x, key.y + Math.sin(time * 5) * 3, 19);
     label(ctx, 'RAID KEY', key.x, key.y - 15, KEY_COLOR);
-  } else if (key?.state === 'carried') {
-    const t = m.tanks[key.tank]!;
-    if (near(t.x, t.y, 50, v)) drawKeyIcon(ctx, t.x - 32, t.y - t.radius - 19, 13);
+  }
+  const holder = m.tanks[m.keyHolder()];
+  if (holder?.alive) {
+    if (key?.state === 'inserted') {
+      // The key is plugged into that lock for as long as this tank lives.
+      const lock = m.defences[key.team]!.lock;
+      ctx.save();
+      ctx.setLineDash([7, 7]);
+      ctx.lineDashOffset = -time * 30;
+      ctx.strokeStyle = rgba(KEY_COLOR, 0.8);
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(lock.x, lock.y);
+      ctx.lineTo(holder.x, holder.y);
+      ctx.stroke();
+      ctx.restore();
+    }
+    if (near(holder.x, holder.y, 50, v)) drawKeyIcon(ctx, holder.x - 32, holder.y - holder.radius - 19, 13);
   }
   for (const d of m.defences) {
     const owner = m.tanks[d.team]!;

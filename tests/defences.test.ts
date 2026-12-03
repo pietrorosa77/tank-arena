@@ -90,11 +90,15 @@ describe('base defences', () => {
         const m = idle({ count, arena, seed, players: [] });
         const key = m.raidKey;
         if (key?.state !== 'hidden') throw new Error('The one arena key should start hidden');
-        expect(m.keyCaches.length).toBeGreaterThan(1);
-        const cache = m.keyCaches.find((c) => c.tile === key.tile)!;
-        expect(m.arena.grid[cache.tile]).toBe(CRATE);
+        // Nothing marks the right crate, so there have to be plenty to search, all of them within reach.
+        expect(m.keyCaches.length).toBeGreaterThanOrEqual(8);
+        const first = m.tanks[0]!;
+        for (const c of m.keyCaches) {
+          expect(m.arena.grid[c.tile]).toBe(CRATE);
+          expect(findPath(m.arena, first, c.approach, m.dangerMap(first))).not.toBeNull();
+        }
+        expect(m.keyCaches.some((c) => c.tile === key.tile)).toBe(true);
         for (const t of m.tanks) {
-          expect(findPath(m.arena, t, cache.approach, m.dangerMap(t))).not.toBeNull();
           const d = m.defences[(t.id + 1) % count]!;
           expect(findPath(m.arena, t, d.lock, m.dangerMap(t))).not.toBeNull();
           Object.assign(t, d.lock);
@@ -177,6 +181,66 @@ describe('the shared raid key', () => {
     findKey(m, t);
     m.damage(t, 999, 1, 'cannon', true);
     expect(m.raidKey).toEqual({ state: 'loose', x: t.x, y: t.y });
+  });
+
+  it('makes the tank that plugged the key into a lock let go of it when destroyed, so the killer can take it', () => {
+    const m = idle();
+    m.time = FLAG_LOCK_TIME;
+    const [raider, defender, killer] = m.tanks;
+    const d = m.defences[defender!.id]!;
+    findKey(m, raider!);
+    Object.assign(raider!, d.lock);
+    m.step(STEP);
+    expect(m.keyHolder()).toBe(raider!.id);
+    shootAt(m, raider!, d.gens[0]!);
+    shootAt(m, raider!, d.gens[0]!);
+    expect(d.gens[0]!.alive).toBe(false);
+    m.drainEvents();
+
+    raider!.shield = 0;
+    m.damage(raider!, 9999, killer!.id, 'cannon', true);
+    expect(m.raidKey).toEqual({ state: 'loose', x: raider!.x, y: raider!.y });
+    expect(m.keyHolder()).toBe(-1);
+    // The lock lets go: the fallen generator is back and both are armoured again.
+    expect(m.generatorsExposed(d.team)).toBe(false);
+    expect(m.fenceUp(d.team)).toBe(true);
+    expect(d.gens.every((g) => g.alive && g.hp === GEN_HP)).toBe(true);
+    expect(m.drainEvents()).toContainEqual(expect.objectContaining({ type: 'key', action: 'dropped', team: d.team, rearmed: true, by: killer!.id }));
+
+    // Whoever destroyed the holder can drive over the key and take it.
+    Object.assign(killer!, { x: raider!.x, y: raider!.y });
+    m.step(STEP);
+    expect(m.raidKey).toEqual({ state: 'carried', tank: killer!.id });
+  });
+
+  it('still drops the key when its holder is destroyed after the breach opened, and rebuilds the generators when the fence returns', () => {
+    const m = idle();
+    m.time = FLAG_LOCK_TIME;
+    const [raider, defender, killer] = m.tanks;
+    const d = m.defences[defender!.id]!;
+    findKey(m, raider!);
+    Object.assign(raider!, d.lock);
+    m.step(STEP);
+    for (const gen of d.gens) {
+      shootAt(m, raider!, gen);
+      shootAt(m, raider!, gen);
+    }
+    expect(m.fenceUp(d.team)).toBe(false);
+    expect(m.keyHolder()).toBe(raider!.id);
+    m.drainEvents();
+
+    raider!.shield = 0;
+    m.damage(raider!, 9999, killer!.id, 'cannon', true);
+    expect(m.raidKey?.state).toBe('loose');
+    expect(m.drainEvents()).toContainEqual(expect.objectContaining({ type: 'key', action: 'dropped', team: d.team, rearmed: false }));
+    // The breach is not undone by the kill...
+    expect(m.fenceUp(d.team)).toBe(false);
+    expect(d.gens.every((g) => !g.alive)).toBe(true);
+    // ...but it ends on time, with the generators back even though the key has moved on.
+    steps(m, FENCE_DOWN_TIME);
+    expect(m.fenceUp(d.team)).toBe(true);
+    expect(d.gens.every((g) => g.alive && g.hp === GEN_HP)).toBe(true);
+    expect(m.raidKey?.state).toBe('loose');
   });
 
   it("drops the same key outside the carrier's closed fence when it would otherwise be trapped", () => {
@@ -296,5 +360,20 @@ describe('bumpers and the reflector', () => {
     steps(m, 0.3);
     expect(target.armour).toBe(target.maxArmour);
     expect(shooter.armour).toBe(shooter.maxArmour - 10);
+  });
+});
+
+describe('computer defenders', () => {
+  it('go after the tank that has the key plugged into their lock', () => {
+    const m = new Match({ seed: 31, arena: 'urban-rubble', count: 3, players: [], difficulty: 2, lives: 3 });
+    m.time = FLAG_LOCK_TIME + 5;
+    const [raider, defender] = m.tanks;
+    const d = m.defences[defender!.id]!;
+    m.raidKey = { state: 'inserted', team: d.team, by: raider!.id, expiresAt: m.time + KEY_LOCK_TIME };
+    Object.assign(raider!, d.lock);
+    steps(m, 0.5);
+    const ai = (m as unknown as { ais: { goalKind: string; goal: Vec2 | null }[] }).ais[defender!.id]!;
+    expect(ai.goalKind).toBe('hunt');
+    expect(Math.hypot(ai.goal!.x - raider!.x, ai.goal!.y - raider!.y)).toBeLessThan(5);
   });
 });
